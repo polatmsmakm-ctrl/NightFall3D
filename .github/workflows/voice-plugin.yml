@@ -87,7 +87,7 @@ jobs:
             -framework Foundation -framework UIKit -framework AVFoundation -framework AudioToolbox \
             -framework CoreAudio -framework CoreMedia -framework CoreTelephony -framework SystemConfiguration \
             -framework Security -framework CFNetwork -framework Accelerate \
-            -lc++ -lz -lresolv -lsqlite3 \
+            -lz -lresolv -lsqlite3 -liconv \
             -install_name @rpath/nfvoice.framework/nfvoice \
             -Wl,-rpath,@executable_path/Frameworks -Wl,-rpath,@loader_path/Frameworks \
             -o $OUT/nfvoice
