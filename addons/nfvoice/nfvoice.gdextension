@@ -1,0 +1,11 @@
+[configuration]
+entry_symbol = "nfvoice_init"
+compatibility_minimum = "4.5"
+
+[libraries]
+ios.release = "res://addons/nfvoice/bin/nfvoice.xcframework"
+ios.debug = "res://addons/nfvoice/bin/nfvoice.xcframework"
+
+[dependencies]
+ios.release = {"res://addons/nfvoice/bin/libgmefdkaac.framework": "", "res://addons/nfvoice/bin/libgmelamemp3.framework": "", "res://addons/nfvoice/bin/libgmeogg.framework": "", "res://addons/nfvoice/bin/libgmesoundtouch.framework": ""}
+ios.debug = {"res://addons/nfvoice/bin/libgmefdkaac.framework": "", "res://addons/nfvoice/bin/libgmelamemp3.framework": "", "res://addons/nfvoice/bin/libgmeogg.framework": "", "res://addons/nfvoice/bin/libgmesoundtouch.framework": ""}
