@@ -98,7 +98,7 @@ int NFVoiceGME::enter(const String &room, const String &key, int team, bool team
 	ITMGContext *ctx = [ITMGContext GetInstance];
 	NSString *r = to_ns(room);
 	[ctx SetRangeAudioTeamID:team];
-	[[ctx GetRoom] SetRangeAudioMode:(team_only ? ITMG_RANGE_AUDIO_MODE_TEAM : ITMG_RANGE_AUDIO_MODE_WORLD)];
+	[ctx SetRangeAudioMode:(team_only ? ITMG_RANGE_AUDIO_MODE_TEAM : ITMG_RANGE_AUDIO_MODE_WORLD)];
 	NSData *auth = [QAVAuthBuffer GenAuthBuffer:(unsigned int)[g_app longLongValue] roomID:r openID:g_open key:to_ns(key)];
 	return (int)[ctx EnterRoom:r roomType:ITMG_ROOM_TYPE_FLUENCY authBuffer:auth];
 }
@@ -128,7 +128,7 @@ int NFVoiceGME::set_team(int team) {
 }
 
 int NFVoiceGME::set_team_only(bool on) {
-	return (int)[[[ITMGContext GetInstance] GetRoom] SetRangeAudioMode:(on ? ITMG_RANGE_AUDIO_MODE_TEAM : ITMG_RANGE_AUDIO_MODE_WORLD)];
+	return (int)[[ITMGContext GetInstance] SetRangeAudioMode:(on ? ITMG_RANGE_AUDIO_MODE_TEAM : ITMG_RANGE_AUDIO_MODE_WORLD)];
 }
 
 void NFVoiceGME::tick_position(int range) {
@@ -138,7 +138,7 @@ void NFVoiceGME::tick_position(int range) {
 	float fwd[3] = { 1, 0, 0 };
 	float right[3] = { 0, 1, 0 };
 	float up[3] = { 0, 0, 1 };
-	[room UpdateSelfPosition:pos axisForward:fwd axisRight:right axisUP:up];
+	[room UpdateSelfPosition:pos axisForward:fwd axisRightward:right axisUpward:up];
 }
 
 Array NFVoiceGME::pop_events() {

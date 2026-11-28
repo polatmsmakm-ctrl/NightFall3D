@@ -58,6 +58,7 @@ jobs:
           echo "frameworks:$LINK / dynamic:$DYNS"
           ls "$FW/Headers"
           grep -n "ITMG_MAIN_EVENT_TYPE_ENTER_ROOM\|EVNET_TYPE_USER_UPDATE\|EVENT_ID_USER_HAS_AUDIO\|RANGE_AUDIO_MODE\|UpdateSelfPosition\|SetRangeAudioTeamID\|SetRangeAudioMode\|GenAuthBuffer\|InitEngine\|EnterRoom\|SetSpeakerVolume\|UpdateAudioRecvRange" -r "$FW/Headers" | head -60
+          grep -n -A3 "UpdateSelfPosition" "$FW/Headers/TMGEngine.h" | head -12
       - name: Build godot-cpp for iOS
         run: |
           set -e
