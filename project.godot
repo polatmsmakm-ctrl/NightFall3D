@@ -8,6 +8,7 @@ config/project_settings_override="user://override.cfg"
 
 [autoload]
 Aud="*res://scripts/audio.gd"
+Voice="*res://scripts/voice.gd"
 Gfx="*res://scripts/graphics.gd"
 Net="*res://scripts/net.gd"
 Dev="*res://scripts/dev.gd"

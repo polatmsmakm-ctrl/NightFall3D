@@ -183,6 +183,24 @@ static func draw(ci: CanvasItem, name: String, c: Vector2, size: float, col: Col
 			_stroke(ci, c, size, [[-0.84, -0.68], [0.84, -0.68], [0.84, 0.3], [-0.2, 0.3], [-0.5, 0.82], [-0.5, 0.3], [-0.84, 0.3]], col, w, true)
 			for k in 3:
 				ci.draw_circle(_u(c, size, -0.42 + k * 0.42, -0.2), size * 0.065, col)
+		"mic", "mic_off": # voice chat: a capsule mic on a stand (struck through when muted)
+			_fill(ci, c, size, [[-0.26, -0.62], [0.26, -0.62], [0.26, 0.08], [-0.26, 0.08]], col)
+			ci.draw_circle(_u(c, size, 0.0, -0.62), size * 0.26, col)
+			ci.draw_circle(_u(c, size, 0.0, 0.08), size * 0.26, col)
+			ci.draw_arc(_u(c, size, 0.0, 0.0), size * 0.5, 0.15, PI - 0.15, 16, col, w, true)
+			_bar(ci, c, size, 0.0, 0.5, 0.0, 0.8, col, w)
+			_bar(ci, c, size, -0.3, 0.82, 0.3, 0.82, col, w)
+			if name == "mic_off":
+				_bar(ci, c, size, -0.78, -0.82, 0.78, 0.82, Color(0.95, 0.25, 0.2, col.a), w * 1.6)
+		"speaker": # someone is talking: a speaker with two waves
+			_fill(ci, c, size, [[-0.8, -0.28], [-0.42, -0.28], [0.02, -0.7], [0.02, 0.7], [-0.42, 0.28], [-0.8, 0.28]], col)
+			ci.draw_arc(_u(c, size, 0.02, 0.0), size * 0.38, -0.8, 0.8, 10, col, w, true)
+			ci.draw_arc(_u(c, size, 0.02, 0.0), size * 0.68, -0.8, 0.8, 12, col, w, true)
+		"team": # survivors only: three heads together
+			for k in 3:
+				var x := -0.52 + k * 0.52
+				ci.draw_circle(_u(c, size, x, -0.32), size * 0.2, col)
+				_fill(ci, c, size, [[x - 0.28, 0.62], [x - 0.22, 0.06], [x + 0.22, 0.06], [x + 0.28, 0.62]], col)
 		"next": # spectate
 			ci.draw_arc(_u(c, size, 0.0, 0.0), size * 0.42, 0, TAU, 26, col, w, true)
 			ci.draw_circle(c, size * 0.14, col)

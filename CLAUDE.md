@@ -1689,3 +1689,25 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
   bone; the file keeps them) and their own head (`_head_mesh`: their own model's head-bone triangles,
   held on the suit's head bone) under a clear glass dome with a collar ring, so the players know each
   other.
+
+## Voice chat (`scripts/voice.gd` autoload `Voice`, `native/nfvoice`; Tencent Cloud GME)
+- **The owner's rules**: everyone in the room hears everyone (killer included), in the lobby and the
+  round; a survivor can switch to «Team» (only survivors hear them, and they hear only survivors) and
+  back to «All». The killer is always heard by everyone.
+- **How**: GME range voice. One GME room per online room (`"nf" + code`); survivors are team 1, the
+  killer team 2 (`set_team` follows the role); everyone stands at (0,0,0) with a 100 km range
+  (`tick_position`), so WORLD mode = everyone, TEAM mode = survivors only. OpenIDs are
+  `Voice.oid(username)` (FNV-1a + 100000), so no server change and no extra message.
+- **Native**: `native/nfvoice/src` is a godot-cpp GDExtension (`NFVoiceGME`, Objective-C++ against
+  `GMESDK/TMGEngine.h`). `.github/workflows/voice-plugin.yml` (run by hand) builds godot-cpp 4.5 for
+  iOS, links the extension with the GME SDK from `native/gme/` into a dynamic `nfvoice.framework`,
+  wraps it as `addons/nfvoice/bin/nfvoice.xcframework`, writes `addons/nfvoice/nfvoice.gdextension`
+  and commits them. `native/` has a `.gdignore`. The audio session is put in Play-and-Record with
+  DefaultToSpeaker + Bluetooth + MixWithOthers whenever the mic or speaker changes.
+- **Keys**: the GitHub secrets `GME_APPID` / `GME_KEY` are written to `scripts/voice_keys.gd` by
+  `build-ipa.yml` (gitignored). No keys or no extension = no voice UI at all.
+- **On screen**: «Mic» / «Team|All» pills left of Settings (`Gfx.in_ui` covers them), «Talking: …»
+  under them; Settings has «Voice chat: On/Off» and «Voice volume» (0-200%). The mic starts off on
+  every join; the first tap asks iOS for the mic.
+- `tools/voice.tscn` tests it with a fake GME (`tools/voice_fake.gd`). Nothing can be heard off the
+  iPhone. IPA parts are now named `Nightfall-<run>.ipa.partaa…` so a browser never renames them.

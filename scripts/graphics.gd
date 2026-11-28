@@ -387,7 +387,7 @@ func _step_up() -> void:
 func in_ui(pos: Vector2) -> bool:
 	if menu_open: return true
 	var w := get_viewport().get_visible_rect().size.x
-	return pos.x > w - 150.0 and pos.y < 80.0
+	return (pos.x > w - 150.0 and pos.y < 80.0) or Voice.in_ui(pos)
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new(); layer.layer = 20; add_child(layer)
@@ -434,6 +434,7 @@ func _build_ui() -> void:
 		if Aud.haptics: NFHaptics.pulse("tick"))
 	NFUI.dress(hap, "heart")
 	v.add_child(hap)
+	if Voice.available(): _voice_rows(v)
 	_vol_rows.append(_vol_row(v, "music", "Music volume"))
 	_vol_rows.append(_vol_row(v, "sfx", "Game volume"))
 	_vol_rows.append(_vol_row(v, "dance", "Dance music"))
@@ -483,6 +484,19 @@ func _edit_controls() -> void:
 		_editor = null
 		_panel.visible = menu_open)
 	add_child(_editor)
+
+## Voice chat (Tencent GME, scripts/voice.gd): on / off, and how loud the others are (0-200%).
+func _voice_rows(v: Control) -> void:
+	var vb := Button.new()
+	vb.custom_minimum_size.y = 46
+	vb.text = "Voice chat: %s" % ("On" if Voice.enabled else "Off")
+	vb.pressed.connect(func() -> void:
+		Voice.set_enabled(not Voice.enabled)
+		vb.text = "Voice chat: %s" % ("On" if Voice.enabled else "Off"))
+	NFUI.dress(vb, "mic")
+	v.add_child(vb)
+	_num_row(v, "_voice", "Voice volume", 0.0, 200.0, 5.0, "%d%%", func() -> float: return float(Voice.volume),
+		func(x: float) -> void: Voice.set_volume(int(x)))
 
 ## A 0-100% volume row. The bus follows the slider while it is being dragged.
 func _vol_row(parent: Control, key: String, label: String) -> HBoxContainer:

@@ -21,3 +21,6 @@ __pycache__/
 !assets/props/space/*.png.import
 !assets/props/shuttle/*.jpg.import
 !assets/props/shuttle/*.png.import
+
+# voice chat keys (GME), written by CI from the repository secrets
+scripts/voice_keys.gd
