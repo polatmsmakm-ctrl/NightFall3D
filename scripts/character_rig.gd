@@ -31,7 +31,10 @@ const Crumbs := preload("res://scripts/crumbs.gd")
 ## `close_up` loads <char>_hi.glb when the owner has made one: the same sculpt at four or five
 ## times the detail, for the character select and the results stage where the camera is right in
 ## front of the character. The round itself always uses the small one.
-func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := true) -> void:
+func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := true, suit := false) -> void:
+	var own := char_name
+	if suit and ResourceLoader.exists("res://assets/chars/suit.glb"): char_name = "suit" # «The Moon»: the owner's space suit, their own head in a glass dome
+	else: suit = false
 	var body_path := "res://assets/chars/%s%s.glb" % [char_name, "_hi" if close_up else ""]
 	if not ResourceLoader.exists(body_path): body_path = "res://assets/chars/%s.glb" % char_name
 	var ps := load(body_path) as PackedScene
@@ -62,6 +65,7 @@ func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := tr
 			var mat := (mi as MeshInstance3D).get_active_material(s) as BaseMaterial3D
 			if mat: mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	skeleton = model.find_children("*", "Skeleton3D", true, false)[0]
+	if suit: _wear_head(own)
 	flier = char_name == "killer4"
 	if char_name == "killer2": # «الوحش»: hunched over whatever clip plays (the first modifier, before the IK)
 		hunch = NFHunch.new()
@@ -116,6 +120,165 @@ func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := tr
 		lib.add_animation("climb", _climb_anim(lib.get_animation("walk")))
 	player.add_animation_library("", lib)
 	play("idle")
+
+# ---------------- the space suit (the Moon) ----------------
+var suited := ""        # whose head is in the suit's dome ("" when this rig is not a suit)
+var dome: MeshInstance3D
+
+## The suit's own helmet comes off (its triangles, the ones that belong to the head bone, are not drawn:
+## the file keeps them) and the character's own head goes in its place — the triangles of their own
+## model that belong to their head bone, held on the suit's head bone — under a clear glass dome, with
+## a white collar ring over the seam. So the players know each other on the Moon.
+func _wear_head(own: String) -> void:
+	suited = own
+	var head_bone := skeleton.find_bone("mixamorig_Head")
+	if head_bone < 0: return
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		_cut_bone(mi as MeshInstance3D, "mixamorig_Head", false) # the helmet off
+	var src := load("res://assets/chars/%s.glb" % own) as PackedScene
+	if src == null: return
+	var inst := src.instantiate() as Node3D
+	var head := Node3D.new()
+	head.name = "OwnHead"
+	var box := AABB()
+	var first := true
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		var hm := _head_mesh(mi as MeshInstance3D)
+		if hm == null: continue
+		var h := MeshInstance3D.new()
+		h.mesh = hm
+		h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		head.add_child(h)
+		box = hm.get_aabb() if first else box.merge(hm.get_aabb())
+		first = false
+	inst.free()
+	if first: return
+	var att := BoneAttachment3D.new()
+	att.bone_name = "mixamorig_Head"
+	skeleton.add_child(att)
+	att.add_child(head)
+	# the glass dome, round the head (its own size: some have a lot of hair) and the collar
+	var c := box.get_center()
+	var rad := clampf(maxf(box.size.x, maxf(box.size.y, box.size.z)) * 0.58 + 0.025, 0.15, 0.24)
+	dome = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = rad; sm.height = rad * 2.0; sm.radial_segments = 40; sm.rings = 20
+	dome.mesh = sm
+	var gm := StandardMaterial3D.new()
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.albedo_color = Color(0.75, 0.88, 1.0, 0.1)
+	gm.roughness = 0.03
+	gm.metallic = 0.2
+	gm.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+	gm.rim_enabled = true
+	gm.rim = 0.6
+	gm.rim_tint = 0.3
+	gm.cull_mode = BaseMaterial3D.CULL_BACK
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	sm.material = gm
+	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dome.position = c + Vector3(0, 0.01, 0)
+	att.add_child(dome)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = rad * 0.82; tm.outer_radius = rad * 1.05; tm.rings = 32; tm.ring_segments = 12
+	var rm := StandardMaterial3D.new()
+	rm.albedo_color = Color(0.86, 0.88, 0.9)
+	rm.roughness = 0.35
+	rm.metallic = 0.4
+	rm.emission_enabled = true
+	rm.emission = Color(0.2, 0.55, 1.0)
+	rm.emission_energy_multiplier = 0.35
+	tm.material = rm
+	ring.mesh = tm
+	ring.position = c - Vector3(0, rad * 0.72, 0)
+	att.add_child(ring)
+
+## The triangles of a skinned mesh that belong mostly to `bone`, as a static mesh in that bone's own
+## space (the head, from the character's own model). Null when it has none.
+func _head_mesh(mi: MeshInstance3D) -> ArrayMesh:
+	var mesh := mi.mesh as ArrayMesh
+	var skin := mi.skin
+	if mesh == null or skin == null: return null
+	var bi := _bind_of(mi, skin, "mixamorig_Head")
+	if bi < 0: return null
+	var ib := skin.get_bind_pose(bi) # model space -> the head bone's space
+	var out := ArrayMesh.new()
+	for si in mesh.get_surface_count():
+		var arr := mesh.surface_get_arrays(si)
+		var keep := _tris_of(arr, bi, true)
+		if keep.is_empty(): continue
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var a2 := []
+		a2.resize(Mesh.ARRAY_MAX)
+		var nv := PackedVector3Array(); var nn := PackedVector3Array()
+		nv.resize(verts.size()); nn.resize(verts.size())
+		for v in verts.size():
+			nv[v] = ib * verts[v]
+			if nrm.size() > v: nn[v] = (ib.basis * nrm[v]).normalized()
+		a2[Mesh.ARRAY_VERTEX] = nv
+		if nrm.size() == verts.size(): a2[Mesh.ARRAY_NORMAL] = nn
+		for k in [Mesh.ARRAY_TANGENT, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2, Mesh.ARRAY_COLOR]:
+			if arr[k] != null: a2[k] = arr[k]
+		a2[Mesh.ARRAY_INDEX] = keep
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
+		out.surface_set_material(out.get_surface_count() - 1, mi.get_active_material(si))
+	return out if out.get_surface_count() > 0 else null
+
+## Hide (keep = false) or keep only (true) the triangles of a skinned mesh that belong mostly to `bone`.
+func _cut_bone(mi: MeshInstance3D, bone: String, keep: bool) -> void:
+	var mesh := mi.mesh as ArrayMesh
+	var skin := mi.skin
+	if mesh == null or skin == null: return
+	var bi := _bind_of(mi, skin, bone)
+	if bi < 0: return
+	var out := ArrayMesh.new()
+	for si in mesh.get_surface_count():
+		var arr := mesh.surface_get_arrays(si)
+		arr[Mesh.ARRAY_INDEX] = _tris_of(arr, bi, keep)
+		if (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).is_empty(): continue
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(out.get_surface_count() - 1, mi.get_active_material(si))
+	mi.mesh = out
+
+## Which of a skin's binds is `bone` (by its name, or by the skeleton's bone it points at).
+static func _bind_of(mi: MeshInstance3D, skin: Skin, bone: String) -> int:
+	var sk: Skeleton3D = null
+	var up: Node = mi
+	while up and sk == null:
+		for ch in up.get_children():
+			if ch is Skeleton3D: sk = ch
+		if up is Skeleton3D: sk = up
+		up = up.get_parent()
+	for b in skin.get_bind_count():
+		var nm := str(skin.get_bind_name(b))
+		if nm == "" and sk and skin.get_bind_bone(b) >= 0: nm = sk.get_bone_name(skin.get_bind_bone(b))
+		if nm.replace(":", "_") == bone: return b
+	return -1
+
+## The triangles whose three corners carry more than half their weight on bind `bi` (want = true),
+## or the rest (want = false).
+static func _tris_of(arr: Array, bi: int, want: bool) -> PackedInt32Array:
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var bones = arr[Mesh.ARRAY_BONES]
+	var wts = arr[Mesh.ARRAY_WEIGHTS]
+	var n: int = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	if bones == null or wts == null: return idx
+	var per: int = (bones as Array).size() / maxi(n, 1) if bones is Array else (bones.size() / maxi(n, 1))
+	var on := PackedByteArray()
+	on.resize(n)
+	for v in n:
+		var w := 0.0
+		for k in per:
+			if int(bones[v * per + k]) == bi: w += float(wts[v * per + k])
+		on[v] = 1 if w > 0.5 else 0
+	var out := PackedInt32Array()
+	for t in range(0, idx.size(), 3):
+		var c := int(on[idx[t]]) + int(on[idx[t + 1]]) + int(on[idx[t + 2]])
+		if (c >= 2) == want:
+			out.append(idx[t]); out.append(idx[t + 1]); out.append(idx[t + 2])
+	return out
 
 ## Climbing stairs, made from the walk (there is no stair clip): every knee lifts higher (the thigh
 ## swings forward further, the knee bends deeper — never past straight) and the hips bob more with

@@ -35,15 +35,38 @@ func _ready() -> void:
 	await frames(4)
 	check(m.rules.in_rocket("P") and str(m.rules.fl.pil) == "P", "on the ring: into the rocket, at the controls")
 	await frames(10)
-	check(int(m.rules.fl.st) == 1 and float(m.rules.fl.t) <= Rules.COUNTDOWN, "nobody else to wait for: the five-second countdown (st %d, %.1f s)" % [int(m.rules.fl.st), float(m.rules.fl.t)])
-	for i in 400:
+	check(int(m.rules.fl.st) == 1 and float(m.rules.fl.t) <= Rules.COUNTDOWN, "nobody else to wait for: the twelve-second startup (st %d, %.1f s)" % [int(m.rules.fl.st), float(m.rules.fl.t)])
+	var sb: Array = m._buttons()
+	var sids := sb.map(func(b): return b[3])
+	check("sys0" in sids and "sys3" in sids, "the startup switches are on the screen (%s)" % str(sids))
+	m._press("sys3", 0)
+	await frames(2)
+	check(int(m.rules.fl.sys) == 0, "the ignition arm will not go before the other three")
+	for i in 3: m._press("sys%d" % i, 0)
+	await frames(2)
+	check(int(m.rules.fl.sys) == 7, "main power, fuel pumps, navigation on (%d)" % int(m.rules.fl.sys))
+	for i in 900:
+		await tree.physics_frame
+		if float(m.rules.fl.t) <= 0.0: break
+	await frames(20)
+	check(int(m.rules.fl.st) == 1 and float(m.rules.fl.t) <= 0.0, "T-0 without the ignition arm: the count holds")
+	check(m.flight.cabin.visible and m.flight.cam.current, "aboard on the pad: first person from my seat in the cabin")
+	m._press("sys3", 0)
+	for i in 30:
 		await tree.physics_frame
 		if int(m.rules.fl.st) == 2: break
-	check(int(m.rules.fl.st) == 2, "lift-off after the countdown")
-	await frames(30)
-	check(m.flight.me_mode() == "lift" and m.flight.cam.current and m.flight.r_vel.z == 0.0, "on the pad at zero speed until the throttle goes up (%s, %.1f m/s)" % [m.flight.me_mode(), m.flight.r_vel.z])
-	check(m.flight.lever_on(), "the pilot has the throttle lever")
-	# the lever by touch: press it at the top
+	check(int(m.rules.fl.st) == 2, "all four on: ignition")
+	await frames(20)
+	check(m.flight.me_mode() == "lift" and m.flight.trauma > 0.4, "the ignition shakes the cabin (%s, %.2f)" % [m.flight.me_mode(), m.flight.trauma])
+	check(w.rocket.position.y < NightWorld.MOON_ROCKET.y + 2.0, "held down on the pad for the first seconds")
+	for i in 600:
+		await tree.physics_frame
+		if m.flight.me_mode() == "fly": break
+	await frames(5)
+	check(m.flight.me_mode() == "fly" and m.flight.shown and m.flight.cam.current, "in flight after the 8 s ignition (clock %.1f)" % m.flight.clk)
+	check(m.flight.throttle > 0.2 and m.flight.lever_on(), "the throttle is handed to the pilot where the climb left it (%.2f)" % m.flight.throttle)
+	check(NFFlight.in_space(m.body.position), "my position is up in the flight (%s)" % m.body.position.snappedf(1))
+	# the lever by touch
 	var vs: Vector2 = m.get_viewport().get_visible_rect().size
 	var lr: Rect2 = m.flight.lever_rect(vs)
 	var te := InputEventScreenTouch.new()
@@ -52,15 +75,6 @@ func _ready() -> void:
 	check(m.flight.throttle > 0.95, "a touch at the top of the lever: full throttle (%.2f)" % m.flight.throttle)
 	te.pressed = false
 	m._input(te)
-	for i in 60: await tree.physics_frame
-	check(m.flight.r_vel.z > 5.0 and m.flight.r_vel.z < 40.0, "it gathers speed slowly (%.1f m/s after 1 s)" % m.flight.r_vel.z)
-	check(w.rocket.position.y > NightWorld.MOON_ROCKET.y + 2.0, "the rocket rises off its mount (%.1f m)" % (w.rocket.position.y - NightWorld.MOON_ROCKET.y))
-	for i in 600:
-		await tree.physics_frame
-		if m.flight.me_mode() == "fly": break
-	await frames(5)
-	check(m.flight.me_mode() == "fly" and m.flight.shown and m.flight.cam.current, "in flight, the flight camera on")
-	check(NFFlight.in_space(m.body.position), "my position is up in the flight (%s)" % m.body.position.snappedf(1))
 	for i in 700: await tree.physics_frame
 	var v0: float = m.flight.r_vel.z
 	check(absf(v0 - NFFlight.CRUISE) < 15.0 or float(m.rules.fl.dm) > 0.0, "full throttle: cruising at %d m/s" % roundi(v0))
@@ -69,28 +83,30 @@ func _ready() -> void:
 	check(absf(m.flight.r_vel.z - NFFlight.CRUISE * 0.5) < 10.0 or float(m.rules.fl.dm) > 0.0, "half throttle: %d m/s" % roundi(m.flight.r_vel.z))
 	m.flight.throttle = 1.0
 	# the cabin: eight seats inside the hull, me in the first
-	check(m.flight.cabin != null and NFFlight.SEATS.size() == 8, "the cabin has eight seats")
+	var seats: Array = m.flight.seats
+	check(m.flight.cabin != null and seats.size() == 8, "the shuttle has eight seats (%d)" % seats.size())
+	check(m.flight.cabin.find_child("NavScreen", true, false) != null, "the navigation screen is on the console")
 	var inside_ok := true
-	for sp in NFFlight.SEATS:
+	for sp in seats:
 		var p3: Vector3 = sp
-		# the seat's back and a rider's shoulders reach ~0.3 m out, the head ~0.75 m up, knees 0.5 m forward
+		# a rider's shoulders reach ~0.3 m out, the head ~0.8 m up, the knees 0.55 m forward
 		for q in [p3 + Vector3(0.32 * signf(p3.x), 0.0, 0.0), p3 + Vector3(0.25 * signf(p3.x), 0.8, 0.0), p3 + Vector3(0.0, -0.5, -0.55)]:
-			if Vector2(q.x, q.y).length() > NFFlight.CAB_R - 0.05 or q.z < NFFlight.CAB_FRONT or q.z > NFFlight.CAB_BACK: inside_ok = false
-	check(inside_ok and NFFlight.CAB_R < 1.8, "every seat and rider fits inside the cabin, and the cabin inside the hull (r %.2f)" % NFFlight.CAB_R)
+			if Vector2(q.x, q.y - NFFlight.SH_AXIS).length() > NFFlight.SH_R - 0.05 or q.z < NFFlight.SH_FRONT or q.z > NFFlight.SH_BACK: inside_ok = false
+	check(inside_ok, "every seat and rider is inside the shuttle's hull")
 	await frames(3)
 	m.flight._seat_riders() # (main's physics step puts my body back each tick; on screen the seat wins, it runs last)
 	var seat0: Vector3 = m.flight.seat_xf(0).origin
-	check(m.rig.visible and m.rig.global_position.distance_to(seat0) < 0.05, "my character sits in seat 1 (%.2f m off)" % m.rig.global_position.distance_to(seat0))
+	check(not m.rig.visible and m.rig.global_position.distance_to(seat0) < 0.05, "first person: my character is in seat 1 and not drawn on my own screen (%.2f m off)" % m.rig.global_position.distance_to(seat0))
 	var btn: Array = m._buttons()
 	var ids := btn.map(func(b): return b[3])
 	check("fboost" in ids and "fview" in ids, "alone aboard: the pilot has the boost and the camera button (%s)" % str(ids))
-	m._press("fview", 0)
 	await frames(3)
-	var cl: Vector3 = m.flight.rocket.global_transform.affine_inverse() * m.flight.cam.global_position
-	check(m.flight.inside and Vector2(cl.x, cl.y).length() < NFFlight.CAB_R and cl.z > NFFlight.CAB_FRONT and cl.z < NFFlight.CAB_BACK and not m.rig.visible, "the inside view: the camera in the cabin at my seat (%s)" % cl.snappedf(0.01))
+	var cl: Vector3 = m.flight.cabin.global_transform.affine_inverse() * m.flight.cam.global_position
+	check(m.flight.inside and Vector2(cl.x, cl.y - NFFlight.SH_AXIS).length() < NFFlight.SH_R and cl.z > NFFlight.SH_FRONT and cl.z < NFFlight.SH_BACK and not m.rig.visible, "the inside view: the camera in the cabin at my seat (%s)" % cl.snappedf(0.01))
 	m._press("fview", 0)
 	await frames(2)
-	check(not m.flight.inside, "and back outside")
+	check(not m.flight.inside and not m.flight.cabin.visible, "and outside: the cabin is not drawn from out there")
+	m._press("fview", 0)
 	# her ship this near is a catch: 70 m from the hull
 	var kl0: Vector3 = m.flight.k_loc
 	m.flight.k_loc = m.flight.r_loc + Vector3(30.0, 0.0, -(NFFlight.ROCKET_HALF + 55.0))
@@ -165,13 +181,18 @@ func _rules_only() -> void:
 	check(not bool(r.fl.ks), "rules: her ship cannot leave before the rocket")
 	for i in 60: r.tick(0.1)
 	check(int(r.fl.st) == 1, "rules: still waiting for C after 6 s")
-	for i in 100: r.tick(0.1)
-	check(int(r.fl.st) == 2, "rules: lift-off when the wait ends (C stayed behind)")
+	for i in 220: r.tick(0.1)
+	check(int(r.fl.st) == 1 and float(r.fl.t) == 0.0, "rules: at T-0 with the shuttle still dark, the count holds")
+	r.handle({"k": "sys", "i": 0}, "C")
+	check(int(r.fl.sys) == 0, "rules: only those aboard throw the switches")
+	for i in 4: r.handle({"k": "sys", "i": i}, "B" if i % 2 else "A")
+	r.tick(0.1)
+	check(int(r.fl.st) == 2, "rules: all four systems on: lift-off (C stayed behind)")
 	r.handle({"k": "boost", "on": true}, "A")
 	check(not bool(r.fl.b), "rules: only the booster fires the boost")
 	r.handle({"k": "boost", "on": true}, "B")
 	check(bool(r.fl.b), "rules: the booster does")
-	for i in 100: r.tick(0.1)
+	for i in 110: r.tick(0.1)
 	check(float(r.fl.c) >= Rules.KSHIP_LOCK, "rules: the clock runs (%.1f)" % float(r.fl.c))
 	r.handle({"k": "kship"}, "K")
 	check(bool(r.fl.ks), "rules: she takes off")
@@ -195,9 +216,10 @@ func _rules_only() -> void:
 	t.tick(0.1); t.tick(0.1)
 	t.handle({"k": "escape"}, "A")
 	t.tick(0.1)
-	check(int(t.fl.st) == 1 and float(t.fl.t) <= Rules.COUNTDOWN, "rules: everyone aboard — five seconds")
-	for i in 52: t.tick(0.1)
-	check(int(t.fl.st) == 2, "rules: and lift-off")
+	check(int(t.fl.st) == 1 and float(t.fl.t) <= Rules.COUNTDOWN, "rules: everyone aboard — twelve seconds of startup")
+	for i in 4: t.handle({"k": "sys", "i": i}, "A")
+	for i in 122: t.tick(0.1)
+	check(int(t.fl.st) == 2, "rules: powered up: lift-off at T-0")
 	for i in int(Rules.FLIGHT_TIME * 10.0) + 20: t.tick(0.1)
 	var dv := Rules.new()
 	dv.moon = true

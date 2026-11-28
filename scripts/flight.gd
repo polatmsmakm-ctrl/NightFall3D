@@ -17,7 +17,12 @@ const ROCKET_MAX := 300.0   # with the boost
 const KILLER_MAX := 280.0   # her ship: faster than the rocket cruising, slower than its boost
 const DMG_MUL := 0.5        # a damaged engine: this much of the speed
 const LIFT := 4.0           # (the meteors' timing: about when the rocket leaves the pad)
-const LIFT_Z := 180.0       # metres climbed off the pad before the flight camera takes over
+const LIFT_Z := 180.0       # metres climbed off the pad by the end of the ignition
+const IGNITE := 8.0         # the ignition: held down on the pad (HOLD_DOWN s), then climbing; 12 s of startup + 8 = 20 s
+const HOLD_DOWN := 3.0
+const SYS_NAMES := ["Main Power", "Fuel Pumps", "Navigation", "Ignition Arm"]
+const SYS_ICONS := ["bolt", "gear", "star", "nitro"]
+const NAV_AHEAD := 1600.0   # the navigation screen looks this far down the line
 const R_ACC := 18.0         # the rocket gathers speed this fast (m/s²): 0 to cruise in about 13 s
 const R_DEC := 26.0         # and loses it this fast when the throttle comes back
 const K_ACC := 16.0         # her ship
@@ -84,9 +89,23 @@ var bot_k := false          # trial mode: the computer killer flies (this phone 
 var bot_wait := -1.0
 var throttle := 0.0         # the pilot's lever, 0..1 of the cruise speed
 var lever_id := -2          # the touch on the lever (-1 the mouse, -2 none)
-var inside := false         # the camera in the cabin, at my seat
+var inside := true          # the camera in the cabin, at my seat: first person, the default aboard
 var cabin: Node3D           # the cabin inside the rocket: eight seats
 var count_s := -1           # the last second of the countdown announced
+var r_body: Node3D          # the rocket's own model in flight (hidden while I look from the cabin)
+var pad_ext: Array = []     # the pad rocket's own model pieces (hidden while I look from the cabin on the pad)
+var handed := false         # the pilot has been given the throttle after the ignition
+var jolt := 0.0             # a meteor strike: the camera thrown hard, then settling
+var jolt_dir := Vector2.ZERO
+var danger := 0             # what the navigation computer sees: 0 clear, 1 danger ahead, 2 critical
+var danger_was := 0
+var threats: Array = []     # [meteor index, its place, radius, seconds away] in the tube ahead
+var warn_loop: AudioStreamPlayer
+var launch_snd: AudioStreamPlayer
+var launch_3d: AudioStreamPlayer3D
+var rumble_t := 0.0
+var nav_vp: SubViewport     # the cockpit's navigation screen (the same picture as the one on the HUD)
+var nav_ui: Control
 
 func setup(main: Node, seed: int) -> void:
 	m = main
@@ -100,7 +119,7 @@ func setup(main: Node, seed: int) -> void:
 	rocket = _make_rocket()
 	add_child(rocket)
 	rocket.visible = false
-	cabin = _make_cabin()
+	cabin = _make_shuttle() if ResourceLoader.exists(SHUTTLE + "cockpit.glb") else _make_cabin()
 	rocket.add_child(cabin)
 	kship = _make_kship()
 	add_child(kship)
@@ -131,6 +150,20 @@ func setup(main: Node, seed: int) -> void:
 	k_dmg_fx = _sparks()
 	kship.add_child(k_dmg_fx)
 	k_dmg_fx.position = Vector3(0, 1.2, 5.0)
+	warn_loop = _loop("res://assets/sfx/danger_warn.ogg", -60.0) # his: the danger-ahead alarm
+	launch_snd = AudioStreamPlayer.new() # his: the launch, heard aboard
+	launch_snd.bus = Aud.SFX
+	launch_snd.volume_db = 2.0
+	if ResourceLoader.exists("res://assets/sfx/rocket_launch.ogg"): launch_snd.stream = load("res://assets/sfx/rocket_launch.ogg")
+	add_child(launch_snd)
+	launch_3d = AudioStreamPlayer3D.new() # and from the pad, by anyone left on the Moon
+	launch_3d.bus = Aud.SFX
+	launch_3d.stream = launch_snd.stream
+	launch_3d.unit_size = 40.0
+	launch_3d.max_distance = 900.0
+	launch_3d.max_db = 6.0
+	add_child(launch_3d)
+	_build_nav_screen()
 	eng = _loop("res://assets/sfx/engine.ogg", -60.0)
 	wind = _loop("res://assets/sfx/heli.ogg", -60.0)
 	visible = true
@@ -237,6 +270,7 @@ func _make_rocket() -> Node3D:
 	var body := Node3D.new()
 	body.rotation.x = -PI / 2.0 # its nose (+y in the model) down the line (-z)
 	n.add_child(body)
+	r_body = body
 	if ps:
 		var mdl := ps.instantiate() as Node3D
 		mdl.position = Vector3(-0.15, -13.5, 0.5) # the model's axis on the node, its middle at the node
@@ -360,8 +394,10 @@ func _make_cabin() -> Node3D:
 	scr.emission_enabled = true
 	scr.emission = Color(0.25, 0.85, 1.0)
 	scr.emission_energy_multiplier = 1.4
-	for x in [-0.62, 0.0, 0.62]:
+	for x in [-0.62, 0.62]:
 		_box(c, Vector3(0.42, 0.26, 0.02), Vector3(x, -0.3, CAB_FRONT + 0.47), scr, Vector3(-0.35, 0, 0))
+	var nav := _box(c, Vector3(0.3, 0.4, 0.02), Vector3(0.0, -0.28, CAB_FRONT + 0.47), scr, Vector3(-0.35, 0, 0)) # the navigation screen
+	nav.name = "NavScreen"
 	# light strips overhead and two soft lights
 	var lamp := StandardMaterial3D.new()
 	lamp.albedo_color = Color(1, 1, 1)
@@ -392,18 +428,39 @@ func _make_cabin() -> Node3D:
 		_box(c, Vector3(0.2, -CAB_FLOOR + p.y - 0.19, 0.2), Vector3(p.x, (CAB_FLOOR + p.y - 0.19) / 2.0, p.z + 0.05), dark)
 	return c
 
+## The cockpit's own navigation screen: the same picture as the HUD's, drawn into a small viewport and
+## shown on the console's middle screen.
+func _build_nav_screen() -> void:
+	nav_vp = SubViewport.new()
+	nav_vp.size = Vector2i(300, 400)
+	nav_vp.transparent_bg = false
+	nav_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(nav_vp)
+	nav_ui = Control.new()
+	nav_ui.size = Vector2(300, 400)
+	nav_ui.draw.connect(func() -> void: draw_nav(nav_ui, Rect2(Vector2.ZERO, Vector2(300, 400)), true))
+	nav_vp.add_child(nav_ui)
+	var scr := cabin.find_child("NavScreen", true, false) as MeshInstance3D
+	if scr:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = nav_vp.get_texture()
+		mat.emission_enabled = true
+		mat.emission_texture = nav_vp.get_texture()
+		mat.emission_energy_multiplier = 1.2
+		scr.material_override = mat
+
 ## Where rider k sits, as a transform for their character's root (it faces +z, so turned to the nose).
 func seat_xf(k: int) -> Transform3D:
-	var sp: Vector3 = SEATS[clampi(k, 0, SEATS.size() - 1)]
-	var local := Transform3D(Basis(Vector3.UP, PI).scaled(Vector3.ONE * SEAT_S), sp - Vector3(0, NFCar.HIPS_Y * SEAT_S, 0))
-	return rocket.global_transform * local
+	var sp: Vector3 = seats[clampi(k, 0, seats.size() - 1)]
+	var local := Transform3D(Basis(Vector3.UP, PI).scaled(Vector3.ONE * seat_s), sp - Vector3(0, NFCar.HIPS_Y * seat_s, 0))
+	return cabin.global_transform * local
 
 ## Everyone aboard in their seat while the rocket is out in the flight (inside the hull, so from the
 ## chase camera nobody shows; from the cabin camera they do). My own character too, unless I am
 ## looking out of my own eyes.
 func _seat_riders() -> void:
 	var f := _fl()
-	var on: bool = int(f.st) == 2 and rocket.visible
+	var on: bool = cabin.visible
 	if not on: return
 	var who: Array = f.who
 	for k in who.size():
@@ -429,6 +486,233 @@ func _seat_riders() -> void:
 		else: continue
 		rg.reach_clear()
 		rg.play("drive")
+
+## The shuttle's cabin from his three models (assets/props/shuttle/, baked at 400k each with his yes):
+## the Command Center at the front — two pilot seats, the console and the canopy — then two of the Command
+## Deck's rows of three seats, all on his deck plating, inside a round hull with ribs, portholes, pipes,
+## lockers, oxygen tanks, cargo, screens and light strips. Eight seats. Built to a real cabin's size
+## (it is only drawn while someone looks from inside it). Nose toward -z, floor at SH_FLOOR.
+const SHUTTLE := "res://assets/props/shuttle/"
+const SH_FLOOR := -1.0
+const SH_R := 3.15           # the hull round the cabin's axis
+const SH_AXIS := 0.5         # the axis this far over the cabin's origin
+const SH_FRONT := -4.6
+const SH_BACK := 3.7
+const SH_COCKPIT_Z := -3.27  # his cockpit's middle (5.4 x 2.58 x 2.66 m)
+const SH_DECK_Z := -0.1     # his Command Deck's middle: two rows of three seats on it (3.4 x 3.44 m)
+const SH_ROWS := [-1.08, 0.8] # those two rows (the hips' z, turned to face the nose)
+var seats: Array = SEATS    # where each rider's hips are (the small code-built cabin until the shuttle's is built)
+var seat_s := SEAT_S
+var eye_up := EYE_UP
+
+func _prop(parent: Node3D, file: String, at: Vector3, yaw := 0.0, k := 1.0) -> Node3D:
+	var ps := load(SHUTTLE + file) as PackedScene
+	if ps == null: return null
+	var n := ps.instantiate() as Node3D
+	n.position = at
+	n.rotation.y = yaw
+	n.scale = Vector3.ONE * k
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(n)
+	return n
+
+func _mat(col: Color, rough := 0.5, metal := 0.4, glow := Color(0, 0, 0), glow_e := 0.0) -> StandardMaterial3D:
+	var m2 := StandardMaterial3D.new()
+	m2.albedo_color = col
+	m2.roughness = rough
+	m2.metallic = metal
+	if glow_e > 0.0:
+		m2.emission_enabled = true
+		m2.emission = glow
+		m2.emission_energy_multiplier = glow_e
+	return m2
+
+func _cyl(parent: Node3D, r: float, h: float, at: Vector3, rot: Vector3, mat: Material, seg := 12) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r; cm.bottom_radius = r; cm.height = h; cm.radial_segments = seg; cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = mat
+	mi.position = at
+	mi.rotation = rot
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+func _make_shuttle() -> Node3D:
+	var c := Node3D.new()
+	c.name = "Cabin"
+	# his deck plating: two across, three along, its top at the floor
+	for ix in 2: # (his plate is 3.4 x 2.56 m: at 0.853, two across fill the floor's width, four along its length)
+		for iz in 4:
+			var fl := _prop(c, "floor.glb", Vector3(-1.45 + 2.9 * ix, SH_FLOOR, -3.31 + 2.18 * iz), 0.0, 2.9 / 3.4)
+			if fl:
+				var ab := _aabb(fl)
+				fl.position.y = SH_FLOOR - (ab.end.y - fl.position.y)
+	# his Command Center at the front, his rows of seats behind it (turned to face the nose)
+	_prop(c, "cockpit.glb", Vector3(0, SH_FLOOR, SH_COCKPIT_Z))
+	_prop(c, "seats.glb", Vector3(0, SH_FLOOR, SH_DECK_Z), PI)
+	# the eight seats: the pilot's two, then each row left to right
+	seats = [Vector3(-1.27, SH_FLOOR + 0.66, SH_COCKPIT_Z + 0.68), Vector3(1.27, SH_FLOOR + 0.66, SH_COCKPIT_Z + 0.68)]
+	for rz in SH_ROWS:
+		for x in SEAT_ROW_X: seats.append(Vector3(x, SH_FLOOR + SEAT_ROW_HIP, float(rz)))
+	seat_s = 1.0
+	eye_up = 0.7
+	# the hull: a round shell with a porthole by each row, open at the front (the canopy looks out)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SEG := 48
+	var zs := [SH_FRONT + 0.8, -2.0, 0.0, 2.0, SH_BACK]
+	for i in SEG:
+		var a0 := TAU * float(i) / SEG
+		var a1 := TAU * float(i + 1) / SEG
+		for j in zs.size() - 1:
+			var pts := [Vector3(cos(a0) * SH_R, SH_AXIS + sin(a0) * SH_R, zs[j]), Vector3(cos(a1) * SH_R, SH_AXIS + sin(a1) * SH_R, zs[j]),
+				Vector3(cos(a1) * SH_R, SH_AXIS + sin(a1) * SH_R, zs[j + 1]), Vector3(cos(a0) * SH_R, SH_AXIS + sin(a0) * SH_R, zs[j + 1])]
+			for q in [0, 1, 2, 0, 2, 3]:
+				var v: Vector3 = pts[q]
+				st.set_normal(-Vector3(v.x, v.y - SH_AXIS, 0.0).normalized())
+				st.add_vertex(v)
+	var shell := MeshInstance3D.new()
+	shell.mesh = st.commit()
+	var sm := _cab_mat(0)
+	sm.set_shader_parameter("radius", SH_R)
+	sm.set_shader_parameter("row0", float(SH_ROWS[0]) + 0.1)
+	sm.set_shader_parameter("pitch", float(SH_ROWS[1]) - float(SH_ROWS[0]))
+	sm.set_shader_parameter("rows", 2.0)
+	sm.set_shader_parameter("win_y", 0.25 - SH_AXIS)
+	sm.set_shader_parameter("win_r", 0.42)
+	sm.set_shader_parameter("col", Color(0.42, 0.45, 0.5))
+	sm.set_shader_parameter("axis_y", SH_AXIS)
+	shell.material_override = sm
+	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	c.add_child(shell)
+	# the rear bulkhead, with a hatch, and everything a crew carries
+	var metal := _mat(Color(0.24, 0.26, 0.3), 0.45, 0.6)
+	var dark := _mat(Color(0.1, 0.11, 0.13), 0.5, 0.5)
+	var white := _mat(Color(0.82, 0.84, 0.86), 0.4, 0.2)
+	var neon := _mat(Color(0.1, 0.45, 0.9), 0.3, 0.1, Color(0.2, 0.6, 1.0), 2.6)
+	var amber := _mat(Color(0.9, 0.5, 0.1), 0.3, 0.1, Color(1.0, 0.55, 0.15), 2.2)
+	var red := _mat(Color(0.75, 0.08, 0.06), 0.35, 0.3)
+	var disc := CylinderMesh.new()
+	disc.top_radius = SH_R; disc.bottom_radius = SH_R; disc.height = 0.12; disc.radial_segments = 48
+	var bh := MeshInstance3D.new()
+	bh.mesh = disc
+	bh.material_override = metal
+	bh.rotation.x = PI / 2.0
+	bh.position = Vector3(0, SH_AXIS, SH_BACK)
+	c.add_child(bh)
+	_box(c, Vector3(1.4, 2.2, 0.1), Vector3(0, SH_FLOOR + 1.1, SH_BACK - 0.08), dark) # the hatch
+	_box(c, Vector3(1.55, 0.06, 0.12), Vector3(0, SH_FLOOR + 2.24, SH_BACK - 0.1), neon)
+	for sx in [-1.0, 1.0]:
+		_box(c, Vector3(0.06, 2.2, 0.12), Vector3(sx * 0.76, SH_FLOOR + 1.1, SH_BACK - 0.1), neon)
+		_cyl(c, 0.06, 0.5, Vector3(sx * 0.5, SH_FLOOR + 1.05, SH_BACK - 0.2), Vector3(0, 0, PI / 2.0), metal) # the wheel's spokes
+	# lockers either side of the hatch, lit along their edges
+	for sx in [-1.0, 1.0]:
+		for k in 2:
+			var lx := sx * (1.25 + 0.62 * k)
+			_box(c, Vector3(0.58, 1.9, 0.5), Vector3(lx, SH_FLOOR + 0.95, SH_BACK - 0.3), metal)
+			_box(c, Vector3(0.04, 1.8, 0.02), Vector3(lx - sx * 0.26, SH_FLOOR + 0.95, SH_BACK - 0.56), neon)
+			_box(c, Vector3(0.3, 0.06, 0.02), Vector3(lx, SH_FLOOR + 1.5, SH_BACK - 0.56), amber)
+	# oxygen tanks racked on the walls behind the second row
+	for sx in [-1.0, 1.0]:
+		for k in 3:
+			_cyl(c, 0.13, 1.1, Vector3(sx * 2.3, SH_FLOOR + 0.7, 2.0 + k * 0.32), Vector3.ZERO, white, 16)
+			_cyl(c, 0.05, 0.12, Vector3(sx * 2.3, SH_FLOOR + 1.31, 2.0 + k * 0.32), Vector3.ZERO, red, 8)
+		_box(c, Vector3(0.08, 0.06, 1.1), Vector3(sx * 2.45, SH_FLOOR + 1.0, 2.32), metal)
+	# cargo strapped down in the corners behind the rows
+	for sx in [-1.0, 1.0]:
+		_box(c, Vector3(0.9, 0.55, 0.7), Vector3(sx * 1.35, SH_FLOOR + 0.28, 2.75), _mat(Color(0.32, 0.34, 0.3), 0.7, 0.2))
+		_box(c, Vector3(0.92, 0.05, 0.72), Vector3(sx * 1.35, SH_FLOOR + 0.42, 2.75), amber)
+		_box(c, Vector3(0.6, 0.4, 0.55), Vector3(sx * 1.35, SH_FLOOR + 0.76, 2.75), white)
+	# ribs round the hull, a pair of pipes along each side, handrails and light strips overhead
+	for k in 6:
+		var rz := SH_FRONT + 1.4 + k * 1.3
+		var tor := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = SH_R - 0.14; tm.outer_radius = SH_R + 0.02; tm.rings = 48; tm.ring_segments = 8
+		tor.mesh = tm
+		tor.material_override = metal
+		tor.rotation.x = PI / 2.0
+		tor.position = Vector3(0, SH_AXIS, rz)
+		tor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		c.add_child(tor)
+		for sx in [-1.0, 1.0]: # a small lit panel on each rib, at shoulder height
+			var a := deg_to_rad(18.0)
+			_box(c, Vector3(0.05, 0.18, 0.3), Vector3(sx * (SH_R - 0.17) * cos(a), SH_AXIS + (SH_R - 0.17) * sin(a), rz), neon if k % 2 == 0 else amber)
+	var plen := SH_BACK - SH_FRONT - 1.4
+	for sx in [-1.0, 1.0]:
+		for k in 2:
+			var a := deg_to_rad(42.0 + 9.0 * k)
+			_cyl(c, 0.055, plen, Vector3(sx * (SH_R - 0.2) * cos(a), SH_AXIS + (SH_R - 0.2) * sin(a), (SH_FRONT + SH_BACK) / 2.0 + 0.7), Vector3(PI / 2.0, 0, 0), white if k == 0 else _mat(Color(0.7, 0.55, 0.15), 0.4, 0.6), 10)
+		_cyl(c, 0.03, plen, Vector3(sx * 0.7, SH_AXIS + SH_R - 0.55, (SH_FRONT + SH_BACK) / 2.0 + 0.7), Vector3(PI / 2.0, 0, 0), metal, 8) # handrails
+		_box(c, Vector3(0.14, 0.03, plen), Vector3(sx * 0.32, SH_AXIS + SH_R - 0.2, (SH_FRONT + SH_BACK) / 2.0 + 0.7), _mat(Color(1, 1, 1), 0.2, 0.0, Color(0.82, 0.9, 1.0), 3.0))
+	# screens on the walls beside each row: the flight data, glowing
+	var scr := _mat(Color(0.05, 0.25, 0.35), 0.2, 0.0, Color(0.25, 0.85, 1.0), 1.6)
+	for rz in SH_ROWS:
+		for sx in [-1.0, 1.0]:
+			var a := deg_to_rad(-8.0)
+			var w := MeshInstance3D.new()
+			var qm := QuadMesh.new()
+			qm.size = Vector2(0.9, 0.5)
+			w.mesh = qm
+			w.material_override = scr
+			w.position = Vector3(sx * (SH_R - 0.25) * cos(a), SH_AXIS + (SH_R - 0.25) * sin(a), float(rz) - 0.55)
+			w.rotation.y = -sx * PI / 2.0
+			c.add_child(w)
+	# a fire extinguisher by the hatch and a first-aid case
+	_cyl(c, 0.08, 0.5, Vector3(-0.95, SH_FLOOR + 0.6, SH_BACK - 0.2), Vector3.ZERO, red, 12)
+	_box(c, Vector3(0.4, 0.3, 0.12), Vector3(0.98, SH_FLOOR + 1.45, SH_BACK - 0.16), white)
+	_box(c, Vector3(0.18, 0.05, 0.02), Vector3(0.98, SH_FLOOR + 1.45, SH_BACK - 0.23), red)
+	_box(c, Vector3(0.05, 0.18, 0.02), Vector3(0.98, SH_FLOOR + 1.45, SH_BACK - 0.23), red)
+	# the aisle's floor lights
+	_box(c, Vector3(2.2, 0.015, 0.05), Vector3(0, SH_FLOOR + 0.02, SH_DECK_Z + 1.9), neon) # the deck's edge, lit
+	_box(c, Vector3(0.05, 0.015, SH_BACK - 1.9), Vector3(-0.5, SH_FLOOR + 0.02, (SH_BACK + 1.9) / 2.0), neon)
+	_box(c, Vector3(0.05, 0.015, SH_BACK - 1.9), Vector3(0.5, SH_FLOOR + 0.02, (SH_BACK + 1.9) / 2.0), neon)
+	# the navigation screen: on the console between the two pilots
+	var nav := MeshInstance3D.new()
+	var nq := QuadMesh.new()
+	nq.size = Vector2(0.62, 0.82)
+	nav.mesh = nq
+	nav.name = "NavScreen"
+	nav.position = Vector3(0.0, SH_FLOOR + NAV_AT.y, SH_COCKPIT_Z + NAV_AT.z)
+	nav.rotation.x = -NAV_TILT
+	c.add_child(nav)
+	# light: cool overhead, warm and blue from the panels
+	for z in [-3.0, -0.4, 2.4]:
+		var ol := OmniLight3D.new()
+		ol.light_color = Color(0.82, 0.88, 1.0)
+		ol.light_energy = 1.4
+		ol.omni_range = 5.0
+		ol.position = Vector3(0, SH_AXIS + 1.6, z)
+		c.add_child(ol)
+	var console_glow := OmniLight3D.new()
+	console_glow.light_color = Color(0.3, 0.65, 1.0)
+	console_glow.light_energy = 1.2
+	console_glow.omni_range = 3.0
+	console_glow.position = Vector3(0, SH_FLOOR + 1.3, SH_COCKPIT_Z - 0.3)
+	c.add_child(console_glow)
+	return c
+
+func _aabb(n: Node3D) -> AABB:
+	var out := AABB()
+	var first := true
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var m3 := mi as MeshInstance3D
+		var b: AABB = m3.get_aabb()
+		var t := n.transform * m3.transform if m3.get_parent() == n else n.transform * (m3.get_parent() as Node3D).transform * m3.transform
+		b = t * b
+		out = b if first else out.merge(b)
+		first = false
+	return out
+
+## His Command Deck's row of three (measured on the bake): where each seat's hips sit, turned to face
+## the nose, from the row's middle.
+const SEAT_ROW_X := [-0.95, 0.05, 1.05] # (his seats sit at -1.05, -0.05, 0.95 facing +z; turned round, x flips)
+const SEAT_ROW_HIP := 0.58
+const NAV_AT := Vector3(0, 1.05, -0.55) # the navigation screen on his console (from the cockpit's floor and middle)
+const NAV_TILT := 0.45
 
 ## His spaceship for her, nose down the line, two blue engines.
 func _make_kship() -> Node3D:
@@ -540,7 +824,18 @@ func me_mode() -> String:
 
 ## The rocket is still climbing off the pad (in the pilot's hands already, the pad camera watching).
 func lifting() -> bool:
-	return r_loc.z < LIFT_Z
+	return clk < IGNITE
+
+## The ignition, the same on every phone from the flight clock: held down for HOLD_DOWN s, then
+## climbing harder and harder until LIFT_Z at IGNITE.
+static func ign_z(c: float) -> float:
+	var a := 2.0 * LIFT_Z / pow(IGNITE - HOLD_DOWN, 2.0)
+	var t := clampf(c - HOLD_DOWN, 0.0, IGNITE - HOLD_DOWN)
+	return 0.5 * a * t * t
+
+static func ign_v(c: float) -> float:
+	var a := 2.0 * LIFT_Z / pow(IGNITE - HOLD_DOWN, 2.0)
+	return a * clampf(c - HOLD_DOWN, 0.0, IGNITE - HOLD_DOWN)
 
 func flying(mode := "") -> bool:
 	var md := me_mode() if mode == "" else mode
@@ -581,6 +876,8 @@ func step(dt: float) -> void:
 		if not gone.has(int(h)):
 			gone[int(h)] = true
 	_bot_fly(dt)
+	if st == 2 and clk < IGNITE: # the ignition: the same climb on every phone
+		r_loc = Vector3(0, 0, ign_z(clk)); r_vel = Vector3(0, 0, ign_v(clk))
 	_pad_rocket(dt)
 	_pad_kship(dt)
 	# the ships out here: mine I fly (step_me), the others follow what they are sent
@@ -601,8 +898,15 @@ func step(dt: float) -> void:
 	kship.global_position = kship_world()
 	_orient(kship, k_vel, dt, 1.4)
 	_flames(dt)
+	_place_cabin()
+	if nav_vp:
+		var live: bool = cabin.visible and me_mode() == "fly"
+		nav_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if live else SubViewport.UPDATE_DISABLED
+		if live: nav_ui.queue_redraw()
 	_seat_riders()
 	_countdown()
+	_launch_feel(dt)
+	_danger(dt)
 	var watch := _watch_point()
 	var on_pad: bool = md in ["pad", "lift", "klift"]
 	shown = watch != Vector3.INF
@@ -627,7 +931,7 @@ func step(dt: float) -> void:
 ## The last five seconds on the pad: a beep and a buzz each second, aboard.
 func _countdown() -> void:
 	var f := _fl()
-	if int(f.st) != 1 or not m.rules.in_rocket(m.my_name) or float(f.t) > Rules.COUNTDOWN:
+	if int(f.st) != 1 or not m.rules.in_rocket(m.my_name) or float(f.t) > 5.0 or float(f.t) <= 0.0:
 		count_s = -1
 		return
 	var sec := ceili(float(f.t))
@@ -650,6 +954,7 @@ func _watch_point() -> Vector3:
 
 ## On the pad and lifting off: a camera off to one side of the rocket (or her ship), looking up at it.
 func _pad_camera(dt: float, md: String) -> void:
+	if md != "klift" and _inside_cam(dt): return # aboard: first person from my seat, lying back, looking up
 	var w: NightWorld = m.world
 	var tgt: Node3D = w.kship_node if md == "klift" else w.rocket
 	if tgt == null: return
@@ -864,15 +1169,14 @@ func step_me(dt: float) -> void:
 			m.body.position = NightWorld.MOON_BOARD
 			if is_pilot():
 				r_loc = Vector3.ZERO; r_vel = Vector3.ZERO; throttle = 0.0
-		"lift": # off the pad: the pilot's throttle lifts it, straight up the line
-			if is_pilot():
-				_throttle_keys(dt)
-				_fly(dt, Vector2.ZERO, true)
-				r_loc.x = 0.0; r_loc.y = 0.0; r_vel.x = 0.0; r_vel.y = 0.0
-				m.body.position = rocket_world()
-			else: m.body.position = NightWorld.MOON_BOARD
+		"lift": # the ignition: it climbs off the pad by itself (step() sets where it is on every phone)
+			handed = false
+			m.body.position = rocket_world() if is_pilot() else NightWorld.MOON_BOARD
 		"fly":
 			if is_pilot():
+				if not handed: # the ignition is over: the throttle is his, set where the climb left it
+					handed = true
+					throttle = clampf(ign_v(IGNITE) / CRUISE, 0.0, 1.0)
 				_throttle_keys(dt)
 				_fly(dt, stick, true)
 				_collide(r_loc, R_ROCKET, ROCKET_HALF)
@@ -1007,19 +1311,7 @@ func _camera(dt: float) -> void:
 	if not cam.current: cam.make_current()
 	look_idle += dt
 	if look_idle > 1.0 and not inside: look = look.lerp(Vector2.ZERO, 1.0 - exp(-2.5 * dt))
-	var k: int = (_fl().who as Array).find(m.my_name)
-	if inside and t == rocket and k >= 0: # from my seat: the cabin round me, space through the windows
-		var sp: Vector3 = SEATS[k]
-		var eye := rocket.global_transform * (sp + Vector3(0, EYE_UP, -0.02))
-		var b2 := rocket.global_transform.basis.orthonormalized() * Basis.from_euler(Vector3(look.y * 0.8, look.x, 0.0))
-		trauma = maxf(trauma - dt * 1.4, 0.0)
-		var tt2 := Time.get_ticks_msec() / 1000.0
-		var sh2 := trauma * trauma
-		cam.global_transform = Transform3D(b2, eye)
-		cam.rotate_object_local(Vector3(1, 0, 0), sh2 * 0.05 * sin(tt2 * 41.0) + 0.002 * sin(tt2 * 23.0) * clampf(r_vel.z / 300.0, 0.0, 1.0))
-		cam.rotate_object_local(Vector3(0, 0, 1), sh2 * 0.05 * sin(tt2 * 31.0 + 1.3))
-		cam.fov = lerpf(cam.fov, 74.0 + Gfx.fov_add, 1.0 - exp(-4.0 * dt))
-		return
+	if t == rocket and _inside_cam(dt): return
 	var v: Vector3 = r_vel if t == rocket else k_vel
 	var spd := v.z
 	var back := 32.0 if t == rocket else 22.0
@@ -1035,8 +1327,204 @@ func _camera(dt: float) -> void:
 	var tt := Time.get_ticks_msec() / 1000.0
 	cam.rotate_object_local(Vector3(1, 0, 0), sh * 0.06 * sin(tt * 37.0))
 	cam.rotate_object_local(Vector3(0, 0, 1), sh * 0.07 * sin(tt * 29.0 + 1.3))
+	_apply_jolt(dt)
 	var boost := bool(_fl().b) and float(_fl().e) > 0.0 and t == rocket
 	cam.fov = lerpf(cam.fov, 66.0 + Gfx.fov_add + clampf(spd / 300.0, 0.0, 1.1) * 10.0 + (8.0 if boost else 0.0), 1.0 - exp(-3.0 * dt))
+
+## First person from my seat in the cabin (on the pad or out in the flight): the cabin round me, the
+## sky or space through the windows, the shaking of the launch and the jolt of a strike. False when
+## I am not looking from inside.
+func _inside_cam(dt: float) -> bool:
+	var k: int = (_fl().who as Array).find(m.my_name)
+	if not (inside and k >= 0 and k < seats.size() and cabin.visible): return false
+	if not cam.current: cam.make_current()
+	var sp: Vector3 = seats[k]
+	var cb := cabin.global_transform
+	var eye := cb * (sp + Vector3(0, eye_up, -0.04))
+	var b2 := cb.basis.orthonormalized() * Basis.from_euler(Vector3(look.y * 0.8, look.x, 0.0))
+	trauma = maxf(trauma - dt * 1.1, 0.0)
+	var tt := Time.get_ticks_msec() / 1000.0
+	var sh := trauma * trauma
+	cam.global_transform = Transform3D(b2, eye + b2 * Vector3(sh * 0.05 * sin(tt * 53.0), sh * 0.06 * sin(tt * 47.0 + 0.7), 0.0))
+	cam.rotate_object_local(Vector3(1, 0, 0), sh * 0.07 * sin(tt * 41.0) + 0.002 * sin(tt * 23.0) * clampf(r_vel.z / 300.0, 0.0, 1.0))
+	cam.rotate_object_local(Vector3(0, 0, 1), sh * 0.07 * sin(tt * 31.0 + 1.3))
+	_apply_jolt(dt)
+	cam.fov = lerpf(cam.fov, 76.0 + Gfx.fov_add, 1.0 - exp(-4.0 * dt))
+	return true
+
+## A meteor strike: the picture is thrown hard one way and swings back a few times (extreme on purpose).
+func _apply_jolt(dt: float) -> void:
+	if jolt <= 0.0: return
+	var tt := Time.get_ticks_msec() / 1000.0
+	var j := jolt * jolt
+	var sw := cos((1.0 - jolt) * 26.0)
+	cam.rotate_object_local(Vector3(1, 0, 0), j * 0.28 * jolt_dir.y * sw + j * 0.05 * sin(tt * 61.0))
+	cam.rotate_object_local(Vector3(0, 1, 0), j * 0.22 * jolt_dir.x * sw)
+	cam.rotate_object_local(Vector3(0, 0, 1), j * 0.32 * jolt_dir.x * sw + j * 0.06 * sin(tt * 57.0))
+	cam.global_position += cam.global_basis * Vector3(j * 0.6 * jolt_dir.x * sw, j * 0.5 * jolt_dir.y * sw, 0.0)
+	jolt = maxf(jolt - dt * 1.4, 0.0)
+
+## Where the cabin is: inside the rocket on the pad while it waits and lifts off (the rocket stands up,
+## so its riders lie on their backs looking up, as real crews do), then in the rocket out in the
+## flight. It is drawn only while I look from it, and then the rocket's own outside is not (the cabin
+## is built to a cabin's size, not squeezed into the hull: from outside nobody sees in).
+func _place_cabin() -> void:
+	var f := _fl()
+	var st := int(f.st)
+	var w: NightWorld = m.world
+	var on_pad: bool = st == 1 or (st == 2 and clk < IGNITE)
+	var par: Node3D = w.rocket if (on_pad and w.rocket) else rocket
+	if pad_ext.is_empty() and w.rocket:
+		for ch in w.rocket.get_children():
+			if ch is Node3D and ch != cabin: pad_ext.append(ch)
+	if cabin.get_parent() != par:
+		cabin.get_parent().remove_child(cabin)
+		par.add_child(cabin)
+		cabin.transform = _pad_xf() if par == w.rocket else Transform3D()
+	var me_in: bool = m.rules.in_rocket(m.my_name) and inside and st in [1, 2] and int(f.st) != 4
+	cabin.visible = me_in
+	if r_body: r_body.visible = not (me_in and not on_pad)
+	for ch in pad_ext:
+		if is_instance_valid(ch): (ch as Node3D).visible = not (me_in and on_pad)
+
+## The cabin's place inside the rocket standing on its pad: the flight rocket's frame (nose -z) turned up.
+static func _pad_xf() -> Transform3D:
+	return Transform3D(Basis(), -Vector3(-0.15, -13.5, 0.5)) * Transform3D(Basis(Vector3(1, 0, 0), PI / 2.0), Vector3.ZERO)
+
+## The launch, felt: the systems humming as the count ends, the engines lighting under you, the
+## climb — the camera shakes harder and harder and the phone rumbles all through it.
+func _launch_feel(dt: float) -> void:
+	var f := _fl()
+	var st := int(f.st)
+	var aboard: bool = m.rules.in_rocket(m.my_name)
+	var k := 0.0
+	if st == 1 and float(f.t) <= 3.0 and int(f.sys) == Rules.SYS_ALL: k = 0.12 + 0.12 * (3.0 - float(f.t)) / 3.0
+	elif st == 2 and clk < HOLD_DOWN: k = lerpf(0.55, 0.85, clk / HOLD_DOWN)
+	elif st == 2 and clk < IGNITE: k = lerpf(0.88, 1.0, (clk - HOLD_DOWN) / (IGNITE - HOLD_DOWN))
+	elif st == 2 and clk < IGNITE + 3.0 and aboard: k = lerpf(0.6, 0.0, (clk - IGNITE) / 3.0)
+	if not aboard:
+		var d: float = m.body.position.distance_to(NightWorld.MOON_ROCKET)
+		k *= clampf(1.0 - d / 160.0, 0.0, 1.0) * 0.5 if st == 2 and clk < IGNITE + 2.0 else 0.0
+	if k <= 0.0: return
+	trauma = maxf(trauma, k)
+	rumble_t -= dt
+	if rumble_t <= 0.0:
+		rumble_t = 0.11
+		NFHaptics.pulse_scaled("rumble", k)
+		if not aboard and m.has_method("_shake"): m._shake(k * 0.5)
+
+func _launch_sound() -> void:
+	var aboard: bool = m.rules.in_rocket(m.my_name)
+	if aboard and launch_snd and launch_snd.stream:
+		launch_snd.play()
+	elif launch_3d and launch_3d.stream and m.body.position.distance_to(NightWorld.MOON_ROCKET) < 900.0:
+		launch_3d.global_position = NightWorld.MOON_ROCKET + Vector3(0, 6, 0)
+		launch_3d.play()
+
+## The navigation computer: every meteor in the tube ahead that the rocket will meet where it is
+## heading, and how many seconds away; her ship behind. 1 = danger ahead (the alarm), 2 = critical.
+func _danger(dt: float) -> void:
+	threats.clear()
+	var lvl := 0
+	if me_mode() == "fly" and int(_fl().st) == 2:
+		var spd := maxf(r_vel.z, 30.0)
+		for i in met.size():
+			if gone.has(i): continue
+			var z: float = met[i][0]
+			if int(met[i][4]) == 2: z += float(met[i][5]) * (float(met[i][9]) - clk)
+			if z < r_loc.z - 5.0 or z > r_loc.z + NAV_AHEAD: continue
+			var tti := (z - r_loc.z) / spd
+			var mp: Array = meteor_at(i, clk + tti)
+			var p: Vector3 = mp[0]
+			var rr: float = mp[1]
+			var off := Vector2(p.x - r_loc.x, p.y - r_loc.y).length()
+			if off < rr + R_ROCKET + 7.0:
+				threats.append([i, p, rr, tti])
+				if tti < 7.0: lvl = maxi(lvl, 1)
+				if tti < 1.8 or (rr >= BIG_R and tti < 3.5): lvl = 2
+		if k_on:
+			var cd := catch_dist()
+			if cd < 230.0: lvl = 2
+			elif cd < 650.0: lvl = maxi(lvl, 1)
+	danger = lvl
+	if warn_loop:
+		if danger >= 1 and not warn_loop.playing: warn_loop.play()
+		warn_loop.volume_db = lerpf(warn_loop.volume_db, (-6.0 if danger == 1 else -2.0) if danger >= 1 else -60.0, 1.0 - exp(-8.0 * dt))
+		if danger == 0 and warn_loop.playing and warn_loop.volume_db < -50.0: warn_loop.stop()
+	if danger == 2 and danger_was < 2: # critical: the klaxon, a hard buzz
+		if m.has_method("_sfx"): m._sfx("danger_crit%d" % randi_range(1, 5), null, 2.0)
+		NFHaptics.pulse("hit")
+		shake(0.35)
+	danger_was = danger
+
+## The navigation screen: the tube ahead seen from above, the rocket at the bottom, the meteors it
+## will meet in red, the Earth's distance and the time it will take at this speed, her ship behind.
+func draw_nav(ui: CanvasItem, r: Rect2, big := false) -> void:
+	var f := _fl()
+	var font: Font = Net.font
+	var fs := 1.0 if not big else 1.25
+	ui.draw_rect(r, Color(0.01, 0.03, 0.06, 0.82))
+	var edge := Color(0.3, 0.75, 1.0, 0.8) if danger == 0 else (Color(1.0, 0.7, 0.2, 0.9) if danger == 1 else Color(1.0, 0.2, 0.15, 0.6 + 0.4 * sin(Time.get_ticks_msec() / 90.0)))
+	ui.draw_rect(r, edge, false, 3.0)
+	var left := maxf(Rules.FLY_LEN - r_loc.z, 0.0)
+	var spd := maxf(r_vel.z, 1.0)
+	var eta := left / spd
+	var t := float(f.t)
+	var top := r.position + Vector2(r.size.x / 2.0, 22.0 * fs)
+	_txt(ui, font, top, "NAVIGATION", int(14 * fs), Color(0.6, 0.85, 1.0), r.size.x)
+	_txt(ui, font, top + Vector2(0, 22.0 * fs), "EARTH ▲ %.1f km" % (left / 1000.0), int(18 * fs), Color(0.5, 0.8, 1.0), r.size.x)
+	var late := eta > t
+	_txt(ui, font, top + Vector2(0, 42.0 * fs), ("ETA %d:%02d" % [int(eta) / 60, int(eta) % 60]) + ("  — TOO SLOW" if late else ""), int(14 * fs), Color(1.0, 0.45, 0.3) if late else Color(0.75, 0.95, 0.8), r.size.x)
+	# the tube ahead
+	var box := Rect2(r.position + Vector2(14.0, 74.0 * fs), Vector2(r.size.x - 28.0, r.size.y - 74.0 * fs - 46.0 * fs))
+	ui.draw_rect(box, Color(0.3, 0.6, 1.0, 0.06))
+	for g in 5: # range marks every 400 m
+		var gy := box.end.y - box.size.y * float(g) / 4.0
+		ui.draw_line(Vector2(box.position.x, gy), Vector2(box.end.x, gy), Color(0.4, 0.7, 1.0, 0.15), 1.0)
+		if g > 0: ui.draw_string(font, Vector2(box.position.x + 3.0, gy - 2.0), "%d m" % int(NAV_AHEAD * g / 4.0), HORIZONTAL_ALIGNMENT_LEFT, -1, int(10 * fs), Color(0.5, 0.75, 1.0, 0.5))
+	var to_px := func(x: float, z_ahead: float) -> Vector2:
+		return Vector2(box.position.x + (x + TUBE_X) / (2.0 * TUBE_X) * box.size.x, box.end.y - z_ahead / NAV_AHEAD * box.size.y)
+	var hot := {}
+	for th in threats: hot[int(th[0])] = true
+	for i in met.size():
+		if gone.has(i): continue
+		var z: float = met[i][0]
+		if int(met[i][4]) == 2: z += float(met[i][5]) * (float(met[i][9]) - clk)
+		if z < r_loc.z or z > r_loc.z + NAV_AHEAD: continue
+		var mp: Array = meteor_at(i, clk)
+		var p: Vector3 = mp[0]
+		if absf(p.x) > TUBE_X + 10.0: continue
+		var pp: Vector2 = to_px.call(p.x, p.z - r_loc.z)
+		var rad := clampf(float(mp[1]) / (2.0 * TUBE_X) * box.size.x, 2.0, 18.0)
+		if hot.has(i):
+			ui.draw_circle(pp, rad + 3.0, Color(1.0, 0.2, 0.1, 0.35 + 0.3 * sin(Time.get_ticks_msec() / 120.0)))
+			ui.draw_circle(pp, rad, Color(1.0, 0.35, 0.25))
+		else: ui.draw_circle(pp, rad, Color(0.6, 0.62, 0.66, 0.85))
+	# the rocket and its course
+	var me: Vector2 = to_px.call(r_loc.x, 0.0)
+	ui.draw_line(me, Vector2(me.x, box.position.y), Color(0.4, 0.9, 1.0, 0.25), 2.0)
+	ui.draw_colored_polygon(PackedVector2Array([me + Vector2(0, -12), me + Vector2(-8, 6), me + Vector2(8, 6)]), Color(0.4, 0.95, 1.0))
+	if k_on: # her ship: behind, along the bottom edge, with how far
+		var gap := r_loc.z - k_loc.z
+		var kp: Vector2 = to_px.call(k_loc.x, clampf(-gap, -60.0, NAV_AHEAD))
+		kp.y = minf(kp.y, box.end.y + 14.0)
+		ui.draw_colored_polygon(PackedVector2Array([kp + Vector2(0, -8), kp + Vector2(-7, 6), kp + Vector2(7, 6)]), Color(1.0, 0.2, 0.15))
+		ui.draw_string(font, kp + Vector2(9, 4), "KILLER %d m" % roundi(gap), HORIZONTAL_ALIGNMENT_LEFT, -1, int(11 * fs), Color(1.0, 0.4, 0.3))
+	# the status and which way to steer
+	var msg := "COURSE CLEAR"
+	var mc := Color(0.5, 1.0, 0.6)
+	if danger >= 1:
+		var near_th: Array = []
+		for th in threats:
+			if near_th.is_empty() or float(th[3]) < float(near_th[3]): near_th = th
+		var hint := ""
+		if not near_th.is_empty():
+			var tp: Vector3 = near_th[1]
+			hint = "  STEER ◀" if tp.x > r_loc.x else "  STEER ▶"
+			if absf(tp.y - r_loc.y) > absf(tp.x - r_loc.x): hint = "  STEER ▼" if tp.y > r_loc.y else "  STEER ▲"
+		msg = ("DANGER AHEAD" if danger == 1 else "CRITICAL") + hint
+		mc = Color(1.0, 0.75, 0.25) if danger == 1 else Color(1.0, 0.25, 0.2)
+	_txt(ui, font, Vector2(r.get_center().x, r.end.y - 16.0 * fs), msg, int(15 * fs), mc, r.size.x)
 
 ## A drag on the right half swings the camera; it comes back by itself.
 func drag(rel: Vector2) -> void:
@@ -1123,9 +1611,14 @@ func _sound(dt: float, on: bool) -> void:
 func on_event(e: Dictionary) -> void:
 	match str(e.get("k", "")):
 		"launch":
-			r_loc = Vector3.ZERO; r_vel = Vector3.ZERO; throttle = 0.0 # it leaves the pad at the pilot's hand
-			sent_land = false; sent_ram = false
+			r_loc = Vector3.ZERO; r_vel = Vector3.ZERO; throttle = 0.0
+			sent_land = false; sent_ram = false; handed = false
+			_launch_sound()
 			if m.body.position.distance_to(NightWorld.MOON_ROCKET) < 200.0 or me_mode() != "": shake(0.6)
+		"sys": # a startup switch: everyone aboard hears it go
+			if m.rules.in_rocket(m.my_name) and m.has_method("_sfx"):
+				m._sfx("btn_beep%d" % (int(e.get("i", 0)) * 3 % 12), null, -2.0)
+				NFHaptics.pulse("tick")
 		"mhit":
 			var i := int(e.get("m", -1))
 			if i < 0 or i >= met.size(): return
@@ -1150,11 +1643,17 @@ func on_event(e: Dictionary) -> void:
 			tw.tween_callback(fl.queue_free)
 			var mine: bool = (on_k and m.my_role == "killer") or (not on_k and m.rules.in_rocket(m.my_name))
 			if mine or shown:
-				if m.has_method("_sfx"): m._sfx("gen_boom", null, 0.0 if mine else -8.0, 0.8)
-			if mine:
-				shake(0.85)
+				if m.has_method("_sfx"):
+					m._sfx("ship_hit%d" % (1 + (i % 2)), null, 6.0 if mine else -6.0) # his: the meteor striking the ship
+					if mine: m._sfx("gen_boom", null, -2.0, 0.6)
+			if mine: # thrown about hard: the whole picture jolts, the phone hammers
+				shake(1.0)
+				jolt = 1.0
+				jolt_dir = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized()
 				hit_flash = 1.0
-				NFHaptics.pulse("hit")
+				NFHaptics.pulse("impact")
+				get_tree().create_timer(0.18).timeout.connect(func() -> void: NFHaptics.pulse("hit"))
+				get_tree().create_timer(0.4).timeout.connect(func() -> void: NFHaptics.pulse("hit"))
 				if not on_k: r_vel.z *= 0.6 # the blow knocks the speed out of it
 				else: k_vel.z *= 0.6
 		"kship":
@@ -1183,27 +1682,35 @@ func draw_hud(ui: CanvasItem, vs: Vector2) -> void:
 	var font: Font = Net.font
 	if md == "pad":
 		var who := (f.who as Array).size()
-		var role := "You fly the rocket — throttle up after lift-off" if is_pilot() else ("You fire the boost" if is_boost() else "You're aboard")
-		if float(f.t) <= Rules.COUNTDOWN: # the last five seconds, big in the middle
-			var sec := ceili(float(f.t))
-			var ph := fmod(float(f.t), 1.0)
-			var sz := int(150.0 + 60.0 * ph)
-			_txt(ui, font, Vector2(vs.x / 2.0, vs.y * 0.42 + sz * 0.35), "%d" % maxi(sec, 1), sz, Color(1.0, 0.82, 0.35, 0.5 + 0.5 * ph), 600.0)
-			_panel(ui, Rect2(c + Vector2(-260, 70), Vector2(520, 70)))
-			_txt(ui, font, c + Vector2(0, 100), "LIFT-OFF IN %d" % maxi(sec, 1), 30, Color(1.0, 0.85, 0.4))
-			_txt(ui, font, c + Vector2(0, 128), "%s — %d aboard" % [role, who], 16, Color(0.85, 0.95, 1.0))
+		var role := "You fly the rocket after lift-off" if is_pilot() else ("You fire the boost" if is_boost() else "You're aboard")
+		var t := float(f.t)
+		var sysb := int(f.get("sys", 0))
+		var n_on := 0
+		for i in Rules.SYSTEMS:
+			if sysb & (1 << i): n_on += 1
+		if t > Rules.COUNTDOWN:
+			_panel(ui, Rect2(c + Vector2(-280, 64), Vector2(560, 100)))
+			_txt(ui, font, c + Vector2(0, 104), "Waiting for the others — %d" % ceili(t - Rules.COUNTDOWN), 32, Color(1.0, 0.85, 0.4))
+			_txt(ui, font, c + Vector2(0, 142), "%s — %d aboard (seats 8)" % [role, who], 17, Color(0.85, 0.95, 1.0))
+		elif t <= 0.0 and n_on < Rules.SYSTEMS:
+			var on := fmod(Time.get_ticks_msec() / 1000.0, 0.6) < 0.36
+			_panel(ui, Rect2(c + Vector2(-300, 64), Vector2(600, 100)))
+			_txt(ui, font, c + Vector2(0, 108), "HOLD — POWER UP THE SHUTTLE", 32, Color(1.0, 0.3, 0.2) if on else Color(1.0, 0.6, 0.4))
+			_txt(ui, font, c + Vector2(0, 146), "%d of %d systems on — the switches below" % [n_on, Rules.SYSTEMS], 17, Color(1.0, 0.85, 0.7))
 		else:
-			_panel(ui, Rect2(c + Vector2(-260, 70), Vector2(520, 96)))
-			_txt(ui, font, c + Vector2(0, 108), "Waiting for the others — %d" % ceili(float(f.t)), 34, Color(1.0, 0.85, 0.4))
-			_txt(ui, font, c + Vector2(0, 148), "%s — %d aboard (seats 8)" % [role, who], 18, Color(0.85, 0.95, 1.0))
+			var sec := ceili(t)
+			var ph := fmod(t, 1.0)
+			_txt(ui, font, Vector2(vs.x / 2.0, vs.y * 0.44), "T-%d" % sec, int(110.0 + 40.0 * ph), Color(1.0, 0.82, 0.35, 0.55 + 0.45 * ph), 700.0)
+			_panel(ui, Rect2(c + Vector2(-300, 64), Vector2(600, 100)))
+			_txt(ui, font, c + Vector2(0, 102), "LAUNCH PREPARATION" if n_on < Rules.SYSTEMS else "ALL SYSTEMS GO", 28, Color(1.0, 0.85, 0.4) if n_on < Rules.SYSTEMS else Color(0.5, 1.0, 0.6))
+			_txt(ui, font, c + Vector2(0, 140), ("Power up: %d / %d — Ignition Arm last" % [n_on, Rules.SYSTEMS]) if n_on < Rules.SYSTEMS else "%s — %d aboard" % [role, who], 17, Color(0.85, 0.95, 1.0))
 		return
 	if md == "lift":
-		_panel(ui, Rect2(c + Vector2(-260, 70), Vector2(520, 96)))
-		_txt(ui, font, c + Vector2(0, 108), "%d m" % roundi(r_loc.z), 40, Color(0.6, 0.9, 1.0))
-		if is_pilot():
-			_txt(ui, font, c + Vector2(0, 148), "Push the throttle up to lift off" if throttle < 0.05 else "Climbing — %d m/s" % roundi(r_vel.z), 18, Color(1.0, 0.9, 0.6))
-			_draw_lever(ui, vs)
-		else: _txt(ui, font, c + Vector2(0, 148), "%s is flying — %d m/s" % [str(f.pil), roundi(r_vel.z)], 18, Color(0.85, 0.95, 1.0))
+		var ign := clk < HOLD_DOWN
+		var on2 := fmod(Time.get_ticks_msec() / 1000.0, 0.3) < 0.2
+		_panel(ui, Rect2(c + Vector2(-280, 64), Vector2(560, 100)))
+		_txt(ui, font, c + Vector2(0, 108), "IGNITION" if ign else "LIFT-OFF!", 40, Color(1.0, 0.55, 0.2) if on2 else Color(1.0, 0.85, 0.4))
+		_txt(ui, font, c + Vector2(0, 146), "Hold on — engines at full thrust" if ign else "%d m — %d m/s" % [roundi(r_loc.z), roundi(r_vel.z)], 18, Color(0.85, 0.95, 1.0))
 		return
 	if st != 2 or not shown: return
 	var me_k: bool = md == "kfly" or (m.spectating != "" and m.spectating == m.rules.killer)
@@ -1264,7 +1771,11 @@ func draw_hud(ui: CanvasItem, vs: Vector2) -> void:
 		if on: _txt(ui, font, Vector2(vs.x / 2.0, vs.y * 0.47), "⚠ BIG METEOR AHEAD ⚠", 34, Color(1.0, 0.3, 0.2))
 		_bracket(ui, warn_at, Color(1.0, 0.3, 0.2), "")
 		ui.draw_rect(Rect2(Vector2.ZERO, vs), Color(1.0, 0.1, 0.05, 0.10 * warn_t / 3.0 * (1.0 if on else 0.4)), false, 18.0)
-	if hit_flash > 0.0: ui.draw_rect(Rect2(Vector2.ZERO, vs), Color(1.0, 0.45, 0.2, 0.35 * hit_flash))
+	if hit_flash > 0.0:
+		ui.draw_rect(Rect2(Vector2.ZERO, vs), Color(1.0, 0.5, 0.25, 0.55 * hit_flash * hit_flash))
+		ui.draw_rect(Rect2(Vector2.ZERO, vs), Color(1.0, 0.1, 0.05, 0.6 * hit_flash), false, 40.0 * hit_flash)
+	if danger == 2: ui.draw_rect(Rect2(Vector2.ZERO, vs), Color(1.0, 0.05, 0.02, 0.18 + 0.12 * sin(Time.get_ticks_msec() / 80.0)), false, 26.0)
+	if md == "fly" and m.rules.in_rocket(m.my_name): draw_nav(ui, Rect2(Vector2(20.0, 140.0), Vector2(250.0, 330.0)))
 	# who does what
 	var role := ""
 	if md == "fly": role = "Stick steers, the lever sets your speed — dodge the meteors" if is_pilot() and is_boost() else ("Stick steers, the lever sets your speed — dodge the meteors" if is_pilot() else ("Boost when it's clear — %s steers" % str(f.pil) if is_boost() else "Passenger — %s steers" % str(f.pil)))
@@ -1307,8 +1818,15 @@ func _bracket(ui: CanvasItem, w: Vector3, col: Color, label: String) -> void:
 func buttons(vs: Vector2) -> Array:
 	var md := me_mode()
 	var out := []
-	if md == "fly" and m.rules.in_rocket(m.my_name):
+	if md in ["pad", "lift", "fly"] and m.rules.in_rocket(m.my_name):
 		out.append([Vector2(vs.x - 120.0, vs.y - 330.0), 44.0, "Outside" if inside else "Inside", "fview", true, "eye"])
+	if md == "pad" and m.rules.in_rocket(m.my_name): # the startup panel: four switches, the ignition arm last
+		var sysb := int(_fl().get("sys", 0))
+		for i in Rules.SYSTEMS:
+			var done := (sysb & (1 << i)) != 0
+			var can := not done and (i < Rules.SYSTEMS - 1 or (sysb & 7) == 7)
+			out.append([Vector2(vs.x - 160.0 - float(Rules.SYSTEMS - 1 - i) * 132.0, vs.y - 110.0), 54.0,
+				("✓ " if done else "") + str(SYS_NAMES[i]), "sys%d" % i, can, SYS_ICONS[i]])
 	if md != "fly" or not is_boost(): return out
 	var f := _fl()
 	var on := bool(f.b)
@@ -1317,7 +1835,7 @@ func buttons(vs: Vector2) -> Array:
 
 # ---------------- the pilot's throttle lever ----------------
 func lever_on() -> bool:
-	return m.rules != null and is_pilot() and me_mode() in ["lift", "fly"]
+	return m.rules != null and is_pilot() and me_mode() == "fly"
 
 func lever_rect(vs: Vector2) -> Rect2:
 	return Rect2(vs.x - 330.0, vs.y - 340.0, 84.0, 300.0)
@@ -1381,11 +1899,17 @@ func _draw_lever(ui: CanvasItem, vs: Vector2) -> void:
 	_txt(ui, font, Vector2(x, r.end.y + 20.0), "→ %d" % roundi(rocket_target()), 14, Color(1.0, 0.85, 0.5), 120.0)
 
 func press(id: String) -> void:
+	if id.begins_with("sys"):
+		m._ev({"k": "sys", "i": int(id.substr(3))})
+		if m.has_method("_sfx"): m._sfx("btn_clunk%d" % randi_range(0, 11), null, 0.0)
+		NFHaptics.pulse("tick")
 	if id == "fview":
 		inside = not inside
 		look = Vector2.ZERO
+		if m.has_method("_sfx"): m._sfx("btn_clunk%d" % randi_range(0, 11), null, -4.0)
 		NFHaptics.pulse("tick")
 	if id == "fboost":
+		if m.has_method("_sfx"): m._sfx("btn_beep%d" % randi_range(0, 11), null, -2.0)
 		var f := _fl()
 		m._ev({"k": "boost", "on": not bool(f.b)})
 		NFHaptics.pulse("tick")

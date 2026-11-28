@@ -21,7 +21,7 @@ const REACH = 4.5; // generous: positions arrive ~15 times a second
 const CAR_SEATS = 6; // an escape car seats six: every survivor a room can have
 const ROAD_TIME = 120; // from the first one getting into a gate's escape car to the last gate, 600 m on
 // «The Moon», stage 2: the rocket chase (rules.gd has the same numbers and says what they are)
-const LAUNCH_WAIT = 15, COUNTDOWN = 5, ROCKET_SEATS = 8, FLIGHT_TIME = 210, FLY_LEN = 42000, KSHIP_LOCK = 10;
+const LAUNCH_WAIT = 24, COUNTDOWN = 12, SYSTEMS = 4, SYS_ALL = 15, ROCKET_SEATS = 8, FLIGHT_TIME = 210, FLY_LEN = 42000, KSHIP_LOCK = 10;
 const BOOST_LEN = 9, BOOST_FILL = 18, DMG_TIME = 3.5, DMG_MAX = 6;
 // one ability per survivor character (same table and numbers as rules.gd)
 const PERK = { survivor1: 'burst', survivor2: 'fix', survivor3: 'lift', survivor4: 'rise',
@@ -45,7 +45,7 @@ class Rules {
     this.moon = !!(opts && opts.map === 'moon');
     this.doomTime = this.moon ? DOOM_MOON : DOOM_TIME;
     // the rocket: st 0 on the pad, 1 counting down, 2 flying, 3 at the Earth, 4 lost (why ram / time)
-    this.fl = { st: 0, t: 0, c: 0, who: [], pil: '', bst: '', b: false, e: 1, dm: 0, kd: 0, ks: false, hits: [], why: '' };
+    this.fl = { st: 0, t: 0, c: 0, who: [], pil: '', bst: '', b: false, e: 1, dm: 0, kd: 0, ks: false, hits: [], why: '', sys: 0 };
     this.snipeT = -99;
     // the power box's mode from the room's weather: 1 Halloween (survivors may switch it off too),
     // 2 «بين العصر والمغرب» (the lights start off and come on when someone fixes it)
@@ -193,6 +193,14 @@ class Rules {
         }
         return out;
       case 'rboard': this.rboard(from, out); return out;
+      case 'sys': { // a startup switch thrown by anyone aboard (the ignition arm last)
+        const si = Number.isInteger(d.i) ? d.i : -1;
+        if (f.st === 1 && f.who.includes(from) && si >= 0 && si < SYSTEMS) {
+          if (si === SYSTEMS - 1 && (f.sys & 7) !== 7) return out;
+          if (!(f.sys & (1 << si))) { f.sys |= (1 << si); out.push({ k: 'sys', i: si, n: from }); }
+        }
+        return out;
+      }
       case 'boost':
         if (f.st === 2 && (from === f.bst || (from === f.pil && !f.bst))) f.b = !!d.on && f.e > 0.05;
         return out;
@@ -630,8 +638,9 @@ class Rules {
     if (f.st === 1) {
       f.t = Math.max(f.t - dt, 0);
       const waiting = Object.keys(this.s).filter((n) => LIVE.includes(this.s[n].hp) && !f.who.includes(n)).length;
-      if (waiting === 0) f.t = Math.min(f.t, COUNTDOWN); // everyone is in: the last five seconds
-      if (f.t <= 0 || (this.powered && this.doom === 0)) {
+      if (waiting === 0) f.t = Math.min(f.t, COUNTDOWN); // everyone is in: the startup's twelve seconds
+      if (f.t <= 0 && f.sys !== SYS_ALL && !(this.powered && this.doom === 0)) f.t = 0; // hold: not powered up yet
+      else if (f.t <= 0 || (this.powered && this.doom === 0)) {
         f.st = 2; f.t = FLIGHT_TIME; f.c = 0;
         out.push({ k: 'launch', who: f.who.slice() });
       }
@@ -662,7 +671,7 @@ class Rules {
       rd: this.roads.map((r) => [r.st, r.drv, r.who, Math.round(r.t * 10) / 10, r.why, !!r.flat]),
       tp: this.traps, sp: this.spikes,
       fl: [this.fl.st, Math.round(this.fl.t * 10) / 10, Math.round(this.fl.c * 20) / 20, this.fl.who, this.fl.pil, this.fl.bst, this.fl.b,
-        Math.round(this.fl.e * 100) / 100, Math.round(this.fl.dm * 10) / 10, Math.round(this.fl.kd * 10) / 10, this.fl.ks, this.fl.hits, this.fl.why],
+        Math.round(this.fl.e * 100) / 100, Math.round(this.fl.dm * 10) / 10, Math.round(this.fl.kd * 10) / 10, this.fl.ks, this.fl.hits, this.fl.why, this.fl.sys | 0],
       pb: this.hasGrid ? [this.grid, r3(this.gridP), this.gridCuts, Math.ceil(this.gridWait)] : [],
       ck: Math.round(this.clock * 10) / 10,
       dr: this.doors, ek: this.evFired ? this.evKind : -1, et: Math.round(this.evT * 10) / 10, en: this.evN, ad: this.adhan,

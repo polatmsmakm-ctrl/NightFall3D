@@ -471,9 +471,9 @@ func _lose(dt: float) -> void:
 		flash = 1.25 # a white-out
 		shake = 1.0
 		fireball.visible = true
-		_sfx("impact", 6.0, 0.55)
-		_sfx("gen_boom", 4.0, 0.32)
-		_sfx("thunder", 2.0, 0.5)
+		if m and m.get("sounds") != null and m.sounds.get("meteor_ground2") != null: _sfx("meteor_ground2", 6.0) # his meteor strike
+		else: _sfx("impact", 6.0, 0.55)
+		_sfx("gen_boom", 2.0, 0.32)
 		NFHaptics.pulse("impact")
 	if since >= 0.0:
 		var a := clampf(since / 3.2, 0.0, 1.0)

@@ -45,6 +45,7 @@ func _env() -> Environment:
 	NFLook.apply(e, "stage")
 	return e
 
+var moon := false # «The Moon»: the survivors in their space suits
 func setup(d: Dictionary) -> void:
 	rows = d.get("rows", [])
 	title = str(d.get("title", ""))
@@ -53,6 +54,7 @@ func setup(d: Dictionary) -> void:
 	xp_to = int(d.get("xp_to", 0))
 	escapes = int(d.get("escapes", 0))
 	vic = d.get("victory", [])
+	moon = bool(d.get("moon", false))
 	kills = int(d.get("kills", 0))
 	on_back = d.get("on_back", Callable())
 	on_again = d.get("on_again", Callable())
@@ -79,7 +81,8 @@ func setup(d: Dictionary) -> void:
 		var dead: bool = str(r.get("state", "")) in ["dead", "down"]
 		var rig := CharacterRig.new()
 		row_stage.add_child(rig)
-		rig.setup(str(r.get("char", "survivor1")), ["dying"] if dead else ["idle"])
+		var c: String = str(r.get("char", "survivor1"))
+		rig.setup(c, ["dying"] if dead else ["idle"], false, true, moon and c.begins_with("survivor"))
 		rig.position = Vector3((i - (n - 1) / 2.0) * gap, 0.0, 0.0)
 		rig.rotation.y = 0.0 # the models face +z, which is where the camera is
 		rig.play("dying" if dead else "idle")
@@ -216,7 +219,7 @@ func _build_victory() -> void:
 		var r: Dictionary = vic[i]
 		var rig := CharacterRig.new()
 		vic_stage.add_child(rig)
-		rig.setup(str(r.get("char", "survivor1")), ["idle", "wave", "dance", "cheer"], true)
+		rig.setup(str(r.get("char", "survivor1")), ["idle", "wave", "dance", "cheer"], true, true, moon) # (the Moon: his full suit)
 		rig.position = Vector3((i - (n - 1) / 2.0) * 1.7, 0.0, 0.6)
 		# a real cheer clip if the owner has dropped one in; otherwise the emotes we have
 		rig.play("cheer" if rig.has("cheer") else ("dance" if i == 0 else "wave"))

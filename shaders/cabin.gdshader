@@ -11,13 +11,14 @@ uniform float pitch = 1.6;
 uniform float rows = 4.0;
 uniform float win_y = 0.18;      // the portholes' height (in the cabin's cross-section)
 uniform float win_r = 0.3;
+uniform float axis_y = 0.0;      // the cabin's axis this high over its origin
 varying vec3 lp;
 void vertex() { lp = VERTEX; }
 void fragment() {
 	vec3 c = col.rgb;
 	float rough = 0.55;
 	if (part == 0) {
-		float a = atan(lp.y, lp.x);                 // round the cabin
+		float a = atan(lp.y - axis_y, lp.x);        // round the cabin
 		float ac = asin(clamp(win_y / radius, -1.0, 1.0));
 		float best = 9.0;
 		for (int k = 0; k < 8; k++) {

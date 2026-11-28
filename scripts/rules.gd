@@ -39,8 +39,10 @@ const ROAD_TIME := 120.0 # from the first one getting into a gate's escape car t
 ## It lifts off LAUNCH_WAIT after the first one is in (at once when nobody else is left to come, or when
 ## the meteor lands), then has FLIGHT_TIME to fly FLY_LEN through the meteors to the Earth. The killer's
 ## ship may take off KSHIP_LOCK after it; if she rams the rocket, everyone in it is lost.
-const LAUNCH_WAIT := 15.0 # the longest it waits for the others to get in
-const COUNTDOWN := 5.0    # once nobody else is left to come: five seconds, then lift-off
+const LAUNCH_WAIT := 24.0 # the longest it waits for the others to get in (the last 12 s are the startup)
+const COUNTDOWN := 12.0   # once nobody else is left to come: twelve seconds to power the shuttle up (then 8 s of ignition: 20 s in all)
+const SYSTEMS := 4        # the startup switches: main power, fuel pumps, navigation, ignition arm (all on, or the count holds at zero)
+const SYS_ALL := 15
 const ROCKET_SEATS := 8   # the rocket's cabin seats eight
 const CATCH_D := 70.0     # her ship this near the rocket: caught
 const FLIGHT_TIME := 210.0
@@ -54,7 +56,7 @@ var moon := false           # main sets it on the Moon (rules.js: opts.map)
 ## st 0 on the pad, 1 counting down to lift-off (t), 2 flying (t left, c since lift-off), 3 at the
 ## Earth, 4 lost (why: ram / time). who: everyone aboard, pilot first. b / e: the boost on and its tank.
 ## dm / kd: seconds of engine damage on the rocket / on her ship. ks: she is flying. hits: meteors gone.
-var fl := {"st": 0, "t": 0.0, "c": 0.0, "who": [], "pil": "", "bst": "", "b": false, "e": 1.0, "dm": 0.0, "kd": 0.0, "ks": false, "hits": [], "why": ""}
+var fl := {"st": 0, "t": 0.0, "c": 0.0, "who": [], "pil": "", "bst": "", "b": false, "e": 1.0, "dm": 0.0, "kd": 0.0, "ks": false, "hits": [], "why": "", "sys": 0}
 const LIVE := ["ok", "hurt", "down", "carried", "hooked"]
 # the rescue helicopter (both rules files): one free survivor left, it comes, hovers with a rope ladder
 # down, the survivor climbs it and is out; caught before the top of the ladder, it leaves at once
@@ -303,6 +305,13 @@ func handle(d: Dictionary, from: String) -> Array:
 				gate_t = 0.0
 				out.append({"k": "devgens", "by": from})
 		"rboard": _rboard(from, out)
+		"sys": # a startup switch thrown by anyone aboard (the ignition arm last)
+			var si := int(d.get("i", -1))
+			if int(fl.st) == 1 and from in (fl.who as Array) and si >= 0 and si < SYSTEMS:
+				if si == SYSTEMS - 1 and (int(fl.sys) & 7) != 7: return out # the other three first
+				if (int(fl.sys) & (1 << si)) == 0:
+					fl.sys = int(fl.sys) | (1 << si)
+					out.append({"k": "sys", "i": si, "n": from})
 		"boost": # the second one aboard (or the pilot flying alone) fires the boost
 			if int(fl.st) == 2 and (from == str(fl.bst) or (from == str(fl.pil) and str(fl.bst) == "")):
 				fl.b = bool(d.get("on", false)) and float(fl.e) > 0.05
@@ -671,8 +680,9 @@ func _step_flight(dt: float, out: Array) -> void:
 		var waiting := 0 # anyone still on the Moon who could yet come
 		for n in s:
 			if s[n].hp in LIVE and not n in (fl.who as Array): waiting += 1
-		if waiting == 0: fl.t = minf(float(fl.t), COUNTDOWN) # everyone is in: the last five seconds
-		if float(fl.t) <= 0.0 or (powered and doom == 0.0):
+		if waiting == 0: fl.t = minf(float(fl.t), COUNTDOWN) # everyone is in: the startup's twelve seconds
+		if float(fl.t) <= 0.0 and int(fl.sys) != SYS_ALL and not (powered and doom == 0.0): fl.t = 0.0 # hold: not powered up yet
+		elif float(fl.t) <= 0.0 or (powered and doom == 0.0):
 			fl.st = 2; fl.t = FLIGHT_TIME; fl.c = 0.0
 			out.append({"k": "launch", "who": (fl.who as Array).duplicate()})
 	elif st == 2:
@@ -742,7 +752,7 @@ func snapshot() -> Dictionary:
 	var rd := []
 	for r in roads: rd.append([r.st, r.drv, r.who, snappedf(float(r.t), 0.1), r.why, bool(r.get("flat", false))])
 	var flv := [fl.st, snappedf(float(fl.t), 0.1), snappedf(float(fl.c), 0.05), fl.who, fl.pil, fl.bst, fl.b, snappedf(float(fl.e), 0.01),
-		snappedf(float(fl.dm), 0.1), snappedf(float(fl.kd), 0.1), fl.ks, fl.hits, fl.why]
+		snappedf(float(fl.dm), 0.1), snappedf(float(fl.kd), 0.1), fl.ks, fl.hits, fl.why, int(fl.get("sys", 0))]
 	return {"fl": flv, "tp": traps, "sp": spikes, "rd": rd, "k": "gs", "g": gp, "d": gd, "to": to, "pw": powered, "gn": gun, "s": ss, "pl": pallets, "kc": carrying, "ks": snappedf(stun, 0.01), "kp": snappedf(power_cd, 0.1), "ov": over, "hx": hatch, "sc": sc, "dm": snappedf(doom, 0.1), "gt": snappedf(gate_t, 0.1), "hl": [heli.st, snappedf(float(heli.t), 0.1), heli.who, snappedf(float(heli.p), 0.001)],
 		"dr": doors, "ek": ev_kind if ev_fired else -1, "et": snappedf(ev_t, 0.1), "en": ev_n, "ad": adhan, "pb": [grid, snappedf(grid_p, 0.001), grid_cuts, ceili(grid_wait)] if has_grid else [], "ck": snappedf(clock, 0.1)}
 
@@ -762,7 +772,8 @@ func apply(v: Dictionary) -> void:
 	var fv = v.get("fl", [])
 	if fv is Array and (fv as Array).size() >= 13:
 		fl = {"st": int(fv[0]), "t": float(fv[1]), "c": float(fv[2]), "who": (fv[3] as Array).duplicate(), "pil": str(fv[4]), "bst": str(fv[5]),
-			"b": bool(fv[6]), "e": float(fv[7]), "dm": float(fv[8]), "kd": float(fv[9]), "ks": bool(fv[10]), "hits": (fv[11] as Array).map(func(x): return int(x)), "why": str(fv[12])}
+			"b": bool(fv[6]), "e": float(fv[7]), "dm": float(fv[8]), "kd": float(fv[9]), "ks": bool(fv[10]), "hits": (fv[11] as Array).map(func(x): return int(x)), "why": str(fv[12]),
+			"sys": int(fv[13]) if (fv as Array).size() > 13 else 0}
 	var tp = v.get("tp", [])
 	if tp is Array: traps = (tp as Array).duplicate(true)
 	var sp = v.get("sp", [])

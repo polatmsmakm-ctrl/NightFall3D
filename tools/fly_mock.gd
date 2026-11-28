@@ -18,12 +18,12 @@ var over_hold := false
 var rig: CharacterRig
 
 ## Eight aboard, each in their own seat (the cabin shots): me and seven others with their characters.
-func crew() -> void:
+func crew(suited := false) -> void:
 	var cs := ["survivor1", "survivor2", "survivor3", "survivor5", "survivor6", "survivor7", "survivor8", "survivor9"]
 	var who := ["P", "B", "C", "D", "E", "F", "G", "H"]
 	for i in 8:
 		var rg := CharacterRig.new()
-		rg.setup(cs[i], CharacterRig.ANIMS, false, false)
+		rg.setup(cs[i], CharacterRig.ANIMS, false, false, suited)
 		if i == 0:
 			body.add_child(rg)
 			rig = rg

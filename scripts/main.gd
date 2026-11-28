@@ -38,10 +38,17 @@ const SFX := ["knife1", "knife2", "knife3", "knife4", "gunshot", "scream_beast",
 	"trap_snap", "vault", "fall1", "fall2", "fall3", "groan1", "groan2", "groan3", "scare",
 	"struggle_m1", "struggle_m2", "struggle_m3", "struggle_f1", "struggle_f2", "struggle_f3", "breath_m", "breath_f", "breath_hurt_m",
 	"heal_other", "heal_self", "torch_on", "torch_off", "steps_approach",
-	"impact", "final", "warn", "hook_sting", "chime", "healed", "locker", "thunder", "car_pass"]
+	"impact", "final", "warn", "hook_sting", "chime", "healed", "locker", "thunder", "car_pass",
+	# the owner's space pack (28 Nov): the meteor hitting the Moon, the ship struck, the alarms, the shuttle's buttons
+	"meteor_ground", "meteor_ground2", "ship_hit1", "ship_hit2", "danger_crit1", "danger_crit2", "danger_crit3", "danger_crit4", "danger_crit5",
+	"btn_beep0", "btn_beep1", "btn_beep2", "btn_beep3", "btn_beep4", "btn_beep5", "btn_beep6", "btn_beep7", "btn_beep8", "btn_beep9", "btn_beep10", "btn_beep11",
+	"btn_clunk0", "btn_clunk1", "btn_clunk2", "btn_clunk3", "btn_clunk4", "btn_clunk5", "btn_clunk6", "btn_clunk7", "btn_clunk8", "btn_clunk9", "btn_clunk10", "btn_clunk11"]
 const SFX_LOOPS := ["heart", "heart_fast", "breath", "breath_hurt", "breath_hide", "whimper", "steps_out", "steps_in", "steps_killer",
 	"steps_beast", "steps_hurt", "gen_run", "chase", "ambient", "power_hum", "terror", "moon_rumble", "amb_night", "amb_sea",
 	"amb_garage", "amb_storm", "amb_cold", "breath_m", "breath_f", "breath_hurt_m", "heal_other", "heal_self", "steps_approach"]
+const GAME_G := 22.0       # the game's own gravity (snappy, everywhere but the Moon)
+const MOON_G := GAME_G / 6.0 # the Moon (the owner): a sixth of it — slow, floating falls and long hops
+const MOON_JUMP_V := 4.4   # a hop's take-off speed there: about 2.6 m up, 2.4 s in the air (walk and run speeds unchanged)
 const NIMBLE_VAULT := 0.65 # «Light Feet»: her vaults take 65% of the time
 const MALE := ["survivor2", "survivor3", "killer2", "killer3"] # the other characters (the killer «البركة القرمزية» too) use the female voice clips
 const TERROR_RADIUS := 24.0 # survivors start to feel the killer inside this distance
@@ -141,6 +148,8 @@ var mark_t := 0.0
 var ctx := {} # button id -> what it would do right now
 var hold := {} # running hold action: {btn, kind, touch, t, need, i, n}
 var vault := {}
+var jump_lock := 0.0 # just took off: the floor snap leaves me alone
+var air_t := 0.0     # how long I have been off the ground (the Moon's slow hops)
 var skill := {}
 var next_skill := 5.0
 var boom_t := {}
@@ -333,7 +342,8 @@ func _build_player(char_name: String, at: Vector3) -> void:
 	body.add_child(cshape)
 	rig = CharacterRig.new()
 	body.add_child(rig)
-	rig.setup(char_name, CharacterRig.ANIMS, hd_chars(), false) # the 100k close-up model on strong devices, no skin pass
+	var suited := _suited(my_role)
+	rig.setup(char_name, CharacterRig.ANIMS, hd_chars() and not suited, false, suited) # the 100k close-up model on strong devices, no skin pass; the Moon: the suit
 	body.position = at
 	body.floor_snap_length = 0.5
 	body.floor_max_angle = deg_to_rad(50.0)
@@ -400,7 +410,7 @@ func _add_remote(p: Dictionary) -> void:
 	var node := Node3D.new()
 	var r := CharacterRig.new()
 	node.add_child(r)
-	r.setup(str(p.char), CharacterRig.ANIMS, false, false) # the round model: only my own character gets the close-up one
+	r.setup(str(p.char), CharacterRig.ANIMS, false, false, _suited(str(p.get("role", "")))) # the round model: only my own character gets the close-up one
 	if NFScythe.uses(str(p.char)): # the Thorned Scythe in her right hand
 		var sc := NFScythe.new()
 		node.add_child(sc)
@@ -2138,7 +2148,7 @@ func _show_results() -> void:
 	if ending_seen: out_rows = [] # the Moon's ending was the victory shot
 	if ending and is_instance_valid(ending): ending.finish()
 	ending = null
-	results.setup({"rows": rows, "victory": out_rows, "title": title, "stats": stats, "xp_from": xp_from, "xp_to": xp_from + gain,
+	results.setup({"moon": world != null and world.map_id == "moon", "rows": rows, "victory": out_rows, "title": title, "stats": stats, "xp_from": xp_from, "xp_to": xp_from + gain,
 		"escapes": Net.escapes, "kills": Net.kills,
 		# "play again" puts everyone back in the SAME room with the same settings
 		"again_text": "Play again" if (offline or host) else "Back to the room",
@@ -2278,6 +2288,7 @@ func _buttons() -> Array:
 	var lay := NFControls.layout("killer" if my_role == "killer" else "survivor")
 	for id in lay:
 		if id == "gun" and not rules.gun: continue # only in «وضع السلاح»
+		if id == "vault" and my_role == "killer" and not _on_moon(): continue # her jump button is the Moon's alone
 		if esc_i >= 0 and (id != "sig" or rules.roads[esc_i].drv == my_name): continue # in an escape car: the driver's hands are on the wheel (the speedometer sits there); the others can still signal
 		var e: Dictionary = lay[id]
 		var label := NFControls.label_of(id)
@@ -2980,6 +2991,7 @@ func _update_ctx() -> void:
 		for w in world.window_points:
 			if _near(pos, w[0], 1.7): ctx.vault = {"kind": "vault", "c": w[0], "n": w[1]}
 		if not ctx.has("vault"): _kerb_ctx(pos)
+		if not ctx.has("vault") and _on_moon() and body.is_on_floor() and not crouch: ctx.vault = {"kind": "jump"} # a lunar hop anywhere
 		for i in world.pallet_points.size():
 			var pp: Array = world.pallet_points[i]
 			if rules.pallets[i] == 1 and _near(pos, pp[0], 1.7):
@@ -3000,6 +3012,7 @@ func _update_ctx() -> void:
 	elif sniping: # lying on the roof with the rifle: the one thing to do is get up
 		ctx.interact = {"kind": "rifle_off", "label": "Stand up"}
 	elif rules.stun <= 0.0:
+		if _on_moon() and body.is_on_floor() and rules.carrying == "": ctx.vault = {"kind": "jump"} # her lunar hop
 		if world.kship_spot != Vector3.INF and _near(pos, world.kship_spot, 7.5): # the Moon: her spaceship on the pad
 			var fst := int(rules.fl.st)
 			if fst == 2 and not bool(rules.fl.ks):
@@ -3070,7 +3083,7 @@ func _press(id: String, touch: int) -> void:
 		"crouch":
 			crouch = not crouch
 			if crouch: sprint = false
-		"fboost", "fview":
+		"fboost", "fview", "sys0", "sys1", "sys2", "sys3":
 			if flight: flight.press(id)
 		"nitro":
 			if esc_i >= 0 and not esc_nitro.get(esc_i, false) and rules.roads[esc_i].drv == my_name:
@@ -3140,7 +3153,9 @@ func _press(id: String, touch: int) -> void:
 			sig_open = not sig_open
 			sig_close = 6.0
 		"vault":
-			if ctx.has("vault"): _start_vault(ctx.vault)
+			if ctx.has("vault"):
+				if str(ctx.vault.get("kind", "")) == "jump": _moon_jump()
+				else: _start_vault(ctx.vault)
 		_:
 			var c = ctx.get(id)
 			if c == null or not hold.is_empty(): return
@@ -3246,6 +3261,22 @@ func _kerb_ctx(pos: Vector3) -> void:
 			if absf(pos.x - ex) < 0.9:
 				ctx.vault = {"kind": "vault", "c": Vector3(ex, float(k[3]), pos.z), "n": Vector3(sx, 0, 0)}
 				return
+
+## «The Moon»: every survivor wears the owner's space suit, their own face in its glass dome.
+func _suited(role: String) -> bool:
+	return role == "survivor" and world != null and world.map_id == "moon"
+
+## On the Moon (and outside her flight), walking about.
+func _on_moon() -> bool:
+	return world != null and world.map_id == "moon" and not (flight and flight.me_mode() != "")
+
+## A lunar hop from the jump button: the same take-off as anyone's, a sixth of the gravity to come down.
+func _moon_jump() -> void:
+	if not body.is_on_floor() or jump_lock > 0.0: return
+	body.velocity.y = MOON_JUMP_V
+	jump_lock = 0.25
+	air_t = 0.0
+	NFHaptics.pulse("tick")
 
 func _start_vault(c: Dictionary) -> void:
 	if not vault.is_empty() or attack_t > 0.0: return
@@ -3630,6 +3661,8 @@ func _process(dt: float) -> void:
 			else: r.rig.position.y = lerpf(r.rig.position.y, lift, w)
 			r.rig.rotation = Vector3(0, lerp_angle(r.rig.rotation.y, face, w), 0)
 			_lean_rig(r.rig, dt, float(r.spd), anim)
+			if world.map_id == "moon" and anim in ["run", "walk", "sprint", "injured"] and (r.node as Node3D).global_position.y > world.height(r.pos.x, r.pos.z) + 0.35:
+				stride *= 0.32 # a lunar hop: their stride slows in the air too
 			if hit_anim.get(n, 0.0) <= 0.0 and not _kissing(n): r.rig.play(anim, stride) # (a kiss poses them itself)
 		_update_bleed(r.bleed, st == "hooked", dt)
 		# far away or behind the camera: the skeleton is posed less often (see CharacterRig.set_anim_rate)
@@ -3851,7 +3884,8 @@ func _process(dt: float) -> void:
 		if rules.doom <= 0.0 and impact_t < 0.0:
 			impact_t = 0.0
 			if not (flight and flight.me_mode() != ""): # (up in the rocket or her ship, it is far below)
-				_sfx("impact", null, 2.0)
+				if world.map_id == "moon" and sounds.get("meteor_ground") != null: _sfx("meteor_ground", null, 4.0) # his: the meteor on the ground
+				else: _sfx("impact", null, 2.0)
 				NFHaptics.pulse("impact")
 				_shake(1.0)
 				_flash("The meteor hit the Moon" if world.map_id == "moon" else "The moon hit the ground")
@@ -4687,7 +4721,14 @@ func _move(delta: float) -> void:
 	var hv := Vector3(body.velocity.x, 0, body.velocity.z).move_toward(target, rate * delta)
 	body.velocity.x = hv.x
 	body.velocity.z = hv.z
-	body.velocity.y = -2.0 if grounded else body.velocity.y - 22.0 * delta
+	var g := MOON_G if _on_moon() else GAME_G
+	jump_lock = maxf(jump_lock - delta, 0.0)
+	if grounded and jump_lock <= 0.0: body.velocity.y = -2.0 if not _on_moon() else -0.6
+	else: body.velocity.y -= g * delta
+	if grounded and jump_lock <= 0.0 and air_t > 0.5 and _on_moon(): # a lunar landing: dust thrown up that hangs and drifts down slowly
+		NFDecor.burst(world, body.global_position + Vector3(0, 0.05, 0), Vector3.UP, 26, 2.6, 0.22, Vector2(0.6, 1.8), 75.0,
+			Vector3(0, -MOON_G * 0.35, 0), Color(0.62, 0.62, 0.64, 0.55), Color(0.5, 0.5, 0.52, 0.0), false, 2.2)
+	air_t = 0.0 if grounded and jump_lock <= 0.0 else air_t + delta
 	var on_line := Vector3.INF
 	if my_role == "killer" and world.sniper and not driving and not is_nan(world.stair_y(body.global_position)):
 		on_line = world.stair_step(body.global_position, hv * delta) # the tower's stairs: walk the stair line itself
@@ -4765,6 +4806,8 @@ func _move(delta: float) -> void:
 		else: rig.play("walk", clampf(v / NATURAL.walk, 0.6, 1.7))
 	else:
 		rig.play("idle")
+	if _on_moon() and air_t > 0.12 and my_state in ["ok", "hurt"] and hold.is_empty() and attack_t <= 0.0: # a slow hop: the stride slows right down in the air
+		rig.play("run" if v > 0.6 else "idle", 0.32 if v > 0.6 else 1.0)
 	if my_role == "survivor" and esc_i < 0:
 		_wound_pose(rig, my_state == "hurt", my_gun != null and my_gun.visible)
 		_blood_trail(my_name, body.global_position, 1 if my_state == "hurt" else (2 if my_state == "down" else 0))

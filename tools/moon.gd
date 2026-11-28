@@ -102,6 +102,22 @@ func _ready() -> void:
 			if tall >= 40: break
 	check(tall >= 20 and blocked >= tall - 2, "walking into a rock: it stops you (%d of %d)" % [blocked, tall])
 	check(m.rules.hp("P") == "ok", "not out yet on the pad")
+	# lunar gravity: a hop from the jump button, the same walking speed as anywhere
+	var spot := Vector3(-60.0, 0.0, 60.0)
+	spot.y = w.height(spot.x, spot.z)
+	await put(m, spot)
+	for i in 30: await tree.physics_frame
+	var y0: float = m.body.position.y
+	m._moon_jump()
+	var peak := y0
+	var air := 0.0
+	for i in 600:
+		await tree.physics_frame
+		air += 1.0 / Engine.physics_ticks_per_second
+		peak = maxf(peak, m.body.position.y)
+		if i > 10 and m.body.is_on_floor(): break
+	check(peak - y0 > 2.0 and air > 2.0, "a lunar hop: %.1f m up, %.1f s in the air (1/6 g)" % [peak - y0, air])
+	check(absf(m.MOON_G - m.GAME_G / 6.0) < 0.01 and m.RUN["survivor"] > 0.0, "a sixth of the game's gravity; the running speeds untouched")
 	m.rules.doom = 100.0
 	await frames(10)
 	check(float(w._sky_mat.get_shader_parameter("meteor_near")) > 0.2, "the meteor grows in the sky (%.2f)" % float(w._sky_mat.get_shader_parameter("meteor_near")))

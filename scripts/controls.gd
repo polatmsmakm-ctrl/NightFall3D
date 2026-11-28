@@ -14,6 +14,7 @@ const DEF := {
 		"power": [262.0, 92.0, 50.0],
 		"interact": [215.0, 222.0, 48.0],
 		"trap": [118.0, 262.0, 42.0],
+		"vault": [330.0, 190.0, 42.0], # the Moon only: a lunar hop
 	},
 	"survivor": {
 		"sprint": [110.0, 110.0, 58.0],
