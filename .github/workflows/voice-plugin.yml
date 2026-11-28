@@ -26,7 +26,27 @@ jobs:
           echo "dir=$(dirname "$FW")" >> $GITHUB_OUTPUT
           file "$FW/GMESDK"
           lipo -info "$FW/GMESDK" || true
-          if file "$FW/GMESDK" | grep -q "dynamically linked"; then echo "dyn=1" >> $GITHUB_OUTPUT; else echo "dyn=0" >> $GITHUB_OUTPUT; fi
+          # GME 2.9 ships GMESDK plus helper frameworks (libgmefdkaac, libgmeogg, libgmelamemp3,
+          # libgmesoundtouch) beside it: link all of them, embed the dynamic ones
+          LINK=""; DYNS=""; FDIRS=""; SEEN=" "
+          # the device copy of every GME framework: in the same folder as GMESDK (Release-iphoneos),
+          # or the ios-arm64 slice of each .xcframework
+          for f in $(find /tmp/gme -type d -name "*.framework" ! -path "*simulator*" ! -path "*macos*" ! -path "*.framework/*" | tr ' ' '?'); do
+            f=$(echo "$f" | tr '?' ' ')
+            n=$(basename "$f" .framework)
+            case "$f" in *.xcframework/*) case "$f" in *ios-arm64/*) ;; *) continue ;; esac ;; esac
+            case "$SEEN" in *" $n "*) continue ;; esac
+            case "$n" in GMESDK|libgme*) ;; *) continue ;; esac
+            SEEN="$SEEN$n "
+            LINK="$LINK -framework $n"
+            FDIRS="$FDIRS -F$(dirname "$f")"
+            echo "$n: $f"
+            if file "$f/$n" | grep -q "dynamically linked"; then DYNS="$DYNS $n"; echo "$n=$f" >> /tmp/gme_dyn.txt; fi
+          done
+          LINK="$FDIRS $LINK"
+          echo "link=$LINK" >> $GITHUB_OUTPUT
+          echo "dyns=$DYNS" >> $GITHUB_OUTPUT
+          echo "frameworks:$LINK / dynamic:$DYNS"
           ls "$FW/Headers"
           grep -n "ITMG_MAIN_EVENT_TYPE_ENTER_ROOM\|EVNET_TYPE_USER_UPDATE\|EVENT_ID_USER_HAS_AUDIO\|RANGE_AUDIO_MODE\|UpdateSelfPosition\|SetRangeAudioTeamID\|SetRangeAudioMode\|GenAuthBuffer\|InitEngine\|EnterRoom\|SetSpeakerVolume\|UpdateAudioRecvRange" -r "$FW/Headers" | head -60
       - name: Build godot-cpp for iOS
@@ -40,6 +60,7 @@ jobs:
       - name: Build nfvoice.framework
         env:
           FW_DIR: ${{ steps.sdk.outputs.dir }}
+          GME_LINK: ${{ steps.sdk.outputs.link }}
         run: |
           set -e
           OUT=/tmp/out/nfvoice.framework
@@ -52,7 +73,7 @@ jobs:
             -I $GCPP/include -I $GCPP/gen/include -I $GCPP/gdextension \
             -F "$FW_DIR" -I "$FW_DIR" \
             native/nfvoice/src/register_types.cpp native/nfvoice/src/nf_voice.mm \
-            "$LIB" -framework GMESDK \
+            "$LIB" $GME_LINK \
             -framework Foundation -framework UIKit -framework AVFoundation -framework AudioToolbox \
             -framework CoreAudio -framework CoreMedia -framework CoreTelephony -framework SystemConfiguration \
             -framework Security -framework CFNetwork -framework Accelerate \
@@ -79,16 +100,20 @@ jobs:
           nm -gU $OUT/nfvoice | grep nfvoice_init
           rm -rf addons/nfvoice/bin && mkdir -p addons/nfvoice/bin
           xcodebuild -create-xcframework -framework $OUT -output addons/nfvoice/bin/nfvoice.xcframework
-      - name: Embed GMESDK if it is dynamic
-        if: steps.sdk.outputs.dyn == '1'
+      - name: Embed the dynamic GME frameworks
         env:
-          FW: ${{ steps.sdk.outputs.fw }}
+          FW_DIR: ${{ steps.sdk.outputs.dir }}
+          DYNS: ${{ steps.sdk.outputs.dyns }}
         run: |
-          cp -R "$FW" addons/nfvoice/bin/GMESDK.framework
-          rm -rf addons/nfvoice/bin/GMESDK.framework/Headers
+          for n in $DYNS; do
+            src=$(grep "^$n=" /tmp/gme_dyn.txt | head -1 | cut -d= -f2-)
+            cp -R "$src" addons/nfvoice/bin/
+            rm -rf "addons/nfvoice/bin/$n.framework/Headers" "addons/nfvoice/bin/$n.framework/Modules"
+          done
+          ls addons/nfvoice/bin
       - name: Write the .gdextension and commit
         env:
-          DYN: ${{ steps.sdk.outputs.dyn }}
+          DYNS: ${{ steps.sdk.outputs.dyns }}
         run: |
           set -e
           {
@@ -99,11 +124,13 @@ jobs:
             echo '[libraries]'
             echo 'ios.release = "res://addons/nfvoice/bin/nfvoice.xcframework"'
             echo 'ios.debug = "res://addons/nfvoice/bin/nfvoice.xcframework"'
-            if [ "$DYN" = "1" ]; then
+            if [ -n "$(echo $DYNS)" ]; then
+              D=""
+              for n in $DYNS; do D="$D${D:+, }\"res://addons/nfvoice/bin/$n.framework\": \"\""; done
               echo ''
               echo '[dependencies]'
-              echo 'ios.release = {"res://addons/nfvoice/bin/GMESDK.framework": ""}'
-              echo 'ios.debug = {"res://addons/nfvoice/bin/GMESDK.framework": ""}'
+              echo "ios.release = {$D}"
+              echo "ios.debug = {$D}"
             fi
           } > addons/nfvoice/nfvoice.gdextension
           cat addons/nfvoice/nfvoice.gdextension
