@@ -4,6 +4,9 @@ name: Build voice plugin
 # in native/gme changes; the IPA build only uses what it committed.
 on:
   workflow_dispatch: {}
+  push:
+    branches: ["claude/**"]
+    paths: ["native/**", ".github/workflows/voice-plugin.yml"]
 jobs:
   build:
     runs-on: macos-15
@@ -15,7 +18,13 @@ jobs:
         id: sdk
         run: |
           set -e
-          mkdir -p /tmp/gme
+          mkdir -p /tmp/gme native/gme
+          # Tencent's public download of the iOS native SDK (the SDK Download Guide, v2.9.15) unless a
+          # copy is already in native/gme
+          if ! ls native/gme/*.zip >/dev/null 2>&1; then
+            curl -sSL --fail -o /tmp/gme_sdk.zip "https://dldir1v6.qq.com/hudongzhibo/QCloud_TGP/GME/GME2.9.15.intl/iOS/GME_ios_audio_sdk_2.9.15.6fa587cb.zip"
+            unzip -qo /tmp/gme_sdk.zip -d /tmp/gme
+          fi
           for z in native/gme/*.zip; do [ -f "$z" ] && unzip -qo "$z" -d /tmp/gme; done
           cp -R native/gme/. /tmp/gme/ 2>/dev/null || true
           # the iOS device slice of GMESDK (a .framework, or inside an .xcframework)
