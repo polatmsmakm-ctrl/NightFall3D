@@ -611,7 +611,7 @@ func _make_shuttle() -> Node3D:
 	# lockers either side of the hatch, lit along their edges
 	for sx in [-1.0, 1.0]:
 		for k in 2:
-			var lx := sx * (1.25 + 0.62 * k)
+			var lx: float = sx * (1.25 + 0.62 * k)
 			_box(c, Vector3(0.58, 1.9, 0.5), Vector3(lx, SH_FLOOR + 0.95, SH_BACK - 0.3), metal)
 			_box(c, Vector3(0.04, 1.8, 0.02), Vector3(lx - sx * 0.26, SH_FLOOR + 0.95, SH_BACK - 0.56), neon)
 			_box(c, Vector3(0.3, 0.06, 0.02), Vector3(lx, SH_FLOOR + 1.5, SH_BACK - 0.56), amber)
@@ -700,9 +700,12 @@ func _aabb(n: Node3D) -> AABB:
 	var first := true
 	for mi in n.find_children("*", "MeshInstance3D", true, false):
 		var m3 := mi as MeshInstance3D
-		var b: AABB = m3.get_aabb()
-		var t := n.transform * m3.transform if m3.get_parent() == n else n.transform * (m3.get_parent() as Node3D).transform * m3.transform
-		b = t * b
+		var t := Transform3D()
+		var up: Node = m3
+		while up != null and up != n:
+			t = (up as Node3D).transform * t
+			up = up.get_parent()
+		var b: AABB = (n.transform * t) * m3.get_aabb()
 		out = b if first else out.merge(b)
 		first = false
 	return out

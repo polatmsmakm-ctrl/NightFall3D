@@ -27,7 +27,9 @@ func _ready() -> void:
 	for g in 5: m.rules.gens[g].p = 1.0; m.rules.gens[g].done = true
 	await frames(10)
 	m.body.position = NightWorld.MOON_BOARD + Vector3(0, 0.3, 0)
-	for i in 400:
+	await frames(6)
+	for i in Rules.SYSTEMS: m._ev({"k": "sys", "i": i}) # power the shuttle up
+	for i in 1800:
 		await tree.physics_frame
 		if m.flight.me_mode() == "fly": break
 	m.rules.fl.c = 20.0

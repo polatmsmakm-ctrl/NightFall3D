@@ -1647,3 +1647,45 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
   blend ran through the mouth (the chin was ~85% neck), so every clip that turns the head — the dances
   most of all — stretched the jaw. Now the face down to under the chin is the Head bone's and the blend
   is on the neck. Re-run it after re-rigging a character (`asset.extras.head_rigid` marks a done file).
+
+## The space batch (28 Nov, evening: the owner's suit, shuttle, launch, sounds and lunar gravity)
+- **Lunar gravity** (`main.MOON_G` = `GAME_G` / 6, `_on_moon()`): on the Moon everyone falls at a sixth
+  of the game's gravity; the jump button (survivors' `vault`, and a new killer layout entry shown on the
+  Moon only) is a hop anywhere there (`ctx.vault.kind == "jump"`, `_moon_jump`, `MOON_JUMP_V` 4.4: ~2.6 m
+  up, ~2.4 s in the air). Walking and running speeds are untouched. The stride slows to 0.32 in the air
+  (mine and everyone's on every phone), and a landing after half a second throws up slow dust.
+- **The launch is 20 s** (`Rules.COUNTDOWN` 12 + `NFFlight.IGNITE` 8). The countdown (both rules files)
+  only starts its last 12 s once everyone left alive is aboard (or `LAUNCH_WAIT` 24 s after the first one
+  got in); during it anyone aboard throws the **four startup switches** on screen (`sys` input,
+  `fl.sys` bits, snapshot `fl[13]`): Main Power, Fuel Pumps, Navigation, Ignition Arm (last). At T-0 the
+  count **holds** until all four are on (the meteor landing launches it anyway). Then the ignition, the
+  same on every phone from the flight clock (`ign_z` / `ign_v`): 3 s held down with the engines lit, 5 s
+  climbing to `LIFT_Z`; the camera shakes harder and harder, the phone rumbles all through it
+  (`_launch_feel`), his launch sound plays (aboard 2D, from the pad 3D for the rest). After the
+  ignition the pilot gets the throttle, set where the climb left it.
+- **First person in the shuttle** (`NFFlight.inside`, on by default aboard): the cabin is built to a real
+  cabin's size from his three models (`assets/props/shuttle/`: `cockpit.glb` his Command Center, `seats.glb`
+  his Command Deck's two rows of three, `floor.glb` its plating; `prop_bake.py` at 400k / 4096 each with his
+  yes, glow maps, ETC2) plus code-built ribs, pipes, rails, light strips, lockers, oxygen tanks, cargo,
+  wall screens, a hatch (`_make_shuttle`). It is drawn **only while I look from inside** (and the rocket's
+  own outside is then hidden): on the pad it sits in the standing rocket (`_pad_xf`: riders lie on their
+  backs, looking up), in flight in the flying one. 8 seats (`seats`): the two pilots', then two rows of
+  three. `seat_xf`, `_seat_riders`, `_inside_cam`.
+- **Navigation computer** (`_danger`, `draw_nav`): the meteors the rocket will meet where it is heading
+  (by when it gets to each), her ship behind; drawn on the HUD and on the console's `NavScreen` (a
+  SubViewport). Danger ahead → his alarm loops (`danger_warn.ogg`); critical (a meteor < 1.8 s away, a big
+  one < 3.5 s, her ship < 230 m) → one of his klaxons (`danger_crit1-5`), a red pulsing frame, a buzz;
+  "STEER ◀ ▶ ▲ ▼" away from the nearest. A strike: his `ship_hit1/2`, the picture thrown hard and swinging
+  back (`jolt`, `_apply_jolt`), a white-red flash, three hammer buzzes.
+- **His sounds** (`assets/sfx`, identified by their spectra): `rocket_launch` (A powerful cinematic, 20 s),
+  `meteor_ground` (A massive meteor, the take that builds to the hit: the meteor landing on the Moon) and
+  `meteor_ground2` (the other take: the defeat film's impact), `ship_hit1/2` (A sudden intense space…),
+  `danger_warn` (A realistic futuristic…, a beeping alarm, looped), `danger_crit1-5` (A collection of
+  realistic…, five klaxon bursts), `btn_beep0-11` / `btn_clunk0-11` (Create a cinematic 1_1 / 1_2: the
+  switches and buttons).
+- **Space suits on the Moon** (`CharacterRig.setup(..., suit)`, `main._suited`): every survivor wears his
+  Void Sentinel suit (`assets/chars/suit.glb`, rigged at 150k / 4096 with his yes; `suit_hi.glb` his full
+  1.1M, for the victory shot only), its helmet hidden (`_cut_bone`: the triangles that belong to the head
+  bone; the file keeps them) and their own head (`_head_mesh`: their own model's head-bone triangles,
+  held on the suit's head bone) under a clear glass dome with a collar ring, so the players know each
+  other.

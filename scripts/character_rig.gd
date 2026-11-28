@@ -123,6 +123,8 @@ func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := tr
 
 # ---------------- the space suit (the Moon) ----------------
 var suited := ""        # whose head is in the suit's dome ("" when this rig is not a suit)
+static var _cut_cache := {}  # the suit's mesh -> the same with its helmet off (made once a launch, shared)
+static var _head_cache := {} # a character -> their head's meshes (made once a launch, shared)
 var dome: MeshInstance3D
 
 ## The suit's own helmet comes off (its triangles, the ones that belong to the head bone, are not drawn:
@@ -135,23 +137,27 @@ func _wear_head(own: String) -> void:
 	if head_bone < 0: return
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		_cut_bone(mi as MeshInstance3D, "mixamorig_Head", false) # the helmet off
-	var src := load("res://assets/chars/%s.glb" % own) as PackedScene
-	if src == null: return
-	var inst := src.instantiate() as Node3D
+	if not _head_cache.has(own):
+		var hl := []
+		var src := load("res://assets/chars/%s.glb" % own) as PackedScene
+		if src:
+			var inst := src.instantiate() as Node3D
+			for mi in inst.find_children("*", "MeshInstance3D", true, false):
+				var hm0 := _head_mesh(mi as MeshInstance3D)
+				if hm0: hl.append(hm0)
+			inst.free()
+		_head_cache[own] = hl
 	var head := Node3D.new()
 	head.name = "OwnHead"
 	var box := AABB()
 	var first := true
-	for mi in inst.find_children("*", "MeshInstance3D", true, false):
-		var hm := _head_mesh(mi as MeshInstance3D)
-		if hm == null: continue
+	for hm in _head_cache[own]:
 		var h := MeshInstance3D.new()
 		h.mesh = hm
 		h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		head.add_child(h)
-		box = hm.get_aabb() if first else box.merge(hm.get_aabb())
+		box = (hm as ArrayMesh).get_aabb() if first else box.merge((hm as ArrayMesh).get_aabb())
 		first = false
-	inst.free()
 	if first: return
 	var att := BoneAttachment3D.new()
 	att.bone_name = "mixamorig_Head"
@@ -166,7 +172,7 @@ func _wear_head(own: String) -> void:
 	dome.mesh = sm
 	var gm := StandardMaterial3D.new()
 	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm.albedo_color = Color(0.75, 0.88, 1.0, 0.1)
+	gm.albedo_color = Color(0.75, 0.88, 1.0, 0.14)
 	gm.roughness = 0.03
 	gm.metallic = 0.2
 	gm.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
@@ -181,7 +187,7 @@ func _wear_head(own: String) -> void:
 	att.add_child(dome)
 	var ring := MeshInstance3D.new()
 	var tm := TorusMesh.new()
-	tm.inner_radius = rad * 0.82; tm.outer_radius = rad * 1.05; tm.rings = 32; tm.ring_segments = 12
+	tm.inner_radius = rad * 0.62; tm.outer_radius = rad * 1.12; tm.rings = 32; tm.ring_segments = 12
 	var rm := StandardMaterial3D.new()
 	rm.albedo_color = Color(0.86, 0.88, 0.9)
 	rm.roughness = 0.35
@@ -191,7 +197,7 @@ func _wear_head(own: String) -> void:
 	rm.emission_energy_multiplier = 0.35
 	tm.material = rm
 	ring.mesh = tm
-	ring.position = c - Vector3(0, rad * 0.72, 0)
+	ring.position = c - Vector3(0, rad * 0.78, 0)
 	att.add_child(ring)
 
 ## The triangles of a skinned mesh that belong mostly to `bone`, as a static mesh in that bone's own
@@ -206,7 +212,7 @@ func _head_mesh(mi: MeshInstance3D) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	for si in mesh.get_surface_count():
 		var arr := mesh.surface_get_arrays(si)
-		var keep := _tris_of(arr, bi, true)
+		var keep := _tris_of(arr, bi, true, 1)
 		if keep.is_empty(): continue
 		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
@@ -231,15 +237,20 @@ func _cut_bone(mi: MeshInstance3D, bone: String, keep: bool) -> void:
 	var mesh := mi.mesh as ArrayMesh
 	var skin := mi.skin
 	if mesh == null or skin == null: return
+	var key := "%d:%s:%s" % [mesh.get_instance_id(), bone, keep]
+	if _cut_cache.has(key):
+		mi.mesh = _cut_cache[key]
+		return
 	var bi := _bind_of(mi, skin, bone)
 	if bi < 0: return
 	var out := ArrayMesh.new()
 	for si in mesh.get_surface_count():
 		var arr := mesh.surface_get_arrays(si)
-		arr[Mesh.ARRAY_INDEX] = _tris_of(arr, bi, keep)
+		arr[Mesh.ARRAY_INDEX] = _tris_of(arr, bi, keep, 2 if keep else 1)
 		if (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).is_empty(): continue
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, mesh.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
 		out.surface_set_material(out.get_surface_count() - 1, mi.get_active_material(si))
+	_cut_cache[key] = out
 	mi.mesh = out
 
 ## Which of a skin's binds is `bone` (by its name, or by the skeleton's bone it points at).
@@ -257,9 +268,9 @@ static func _bind_of(mi: MeshInstance3D, skin: Skin, bone: String) -> int:
 		if nm.replace(":", "_") == bone: return b
 	return -1
 
-## The triangles whose three corners carry more than half their weight on bind `bi` (want = true),
-## or the rest (want = false).
-static func _tris_of(arr: Array, bi: int, want: bool) -> PackedInt32Array:
+## The triangles with at least `need` corners carrying more than half their weight on bind `bi`
+## (want = true), or the rest (want = false).
+static func _tris_of(arr: Array, bi: int, want: bool, need := 2) -> PackedInt32Array:
 	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 	var bones = arr[Mesh.ARRAY_BONES]
 	var wts = arr[Mesh.ARRAY_WEIGHTS]
@@ -276,7 +287,7 @@ static func _tris_of(arr: Array, bi: int, want: bool) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for t in range(0, idx.size(), 3):
 		var c := int(on[idx[t]]) + int(on[idx[t + 1]]) + int(on[idx[t + 2]])
-		if (c >= 2) == want:
+		if (c >= need) == want:
 			out.append(idx[t]); out.append(idx[t + 1]); out.append(idx[t + 2])
 	return out
 
