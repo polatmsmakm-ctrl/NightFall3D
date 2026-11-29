@@ -28,6 +28,43 @@ var current := ""
 var failed := ""   # the model file that would not load ("" when it did)
 const Crumbs := preload("res://scripts/crumbs.gd")
 
+# ---------------- what has been loaded already (shared by every rig, kept across rounds) ----------------
+# A character the first time is a second or two of reading its model and maps (and a few tens of ms
+# turning every Mixamo clip onto its skeleton): every swipe on the character stand, every friend sitting
+# down at the fire and every player of a round paid it again, because nothing held on to the model once
+# its rig was freed. Now the last few models stay loaded and each model's clips are made once.
+static var _scenes := {}         # model path -> PackedScene (the last few, see _keep)
+static var _order: Array = []    # least recently used first
+static var _libs := {}           # "<model path>|<clips>" -> AnimationLibrary (shared: nobody edits it)
+
+static func _keep() -> int:
+	return 4 if Gfx.weak else 8 # 4096 maps on the close-ups: fewer on the older phones
+
+static func scene_of(path: String) -> PackedScene:
+	if _scenes.has(path):
+		_order.erase(path)
+		_order.push_back(path)
+		return _scenes[path]
+	if not ResourceLoader.exists(path): return null
+	var ps := load(path) as PackedScene
+	if ps == null: return null
+	_scenes[path] = ps
+	_order.push_back(path)
+	while _order.size() > _keep(): _scenes.erase(_order.pop_front())
+	return ps
+
+## Load a character's model now (e.g. the next one along the carousel while nobody is touching), so
+## its rig later is quick. `close_up` the same as setup's.
+static func warm(char_name: String, close_up := false) -> void:
+	var p := "res://assets/chars/%s%s.glb" % [char_name, "_hi" if close_up else ""]
+	if not ResourceLoader.exists(p): p = "res://assets/chars/%s.glb" % char_name
+	scene_of(p)
+
+static func is_warm(char_name: String, close_up := false) -> bool:
+	var p := "res://assets/chars/%s%s.glb" % [char_name, "_hi" if close_up else ""]
+	if not ResourceLoader.exists(p): p = "res://assets/chars/%s.glb" % char_name
+	return _scenes.has(p)
+
 ## `close_up` loads <char>_hi.glb when the owner has made one: the same sculpt at four or five
 ## times the detail, for the character select and the results stage where the camera is right in
 ## front of the character. The round itself always uses the small one.
@@ -37,16 +74,18 @@ func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := tr
 	else: suit = false
 	var body_path := "res://assets/chars/%s%s.glb" % [char_name, "_hi" if close_up else ""]
 	if not ResourceLoader.exists(body_path): body_path = "res://assets/chars/%s.glb" % char_name
-	var ps := load(body_path) as PackedScene
+	var ps := scene_of(body_path)
 	if ps == null and not close_up and ResourceLoader.exists("res://assets/chars/%s_hi.glb" % char_name):
-		ps = load("res://assets/chars/%s_hi.glb" % char_name) as PackedScene
+		body_path = "res://assets/chars/%s_hi.glb" % char_name
+		ps = scene_of(body_path)
 	if ps == null:
 		# the release engine crashes (no error) on .instantiate() of nothing: this is what the
 		# "second generator" crash was — the gorilla's model would not load on the phone
 		failed = body_path
 		Crumbs.mark("model failed to load: " + body_path)
 		if not (char_name.begins_with("survivor") or char_name.begins_with("killer")): return
-		ps = load("res://assets/chars/survivor1.glb") as PackedScene
+		body_path = "res://assets/chars/survivor1.glb"
+		ps = scene_of(body_path)
 		if ps == null: return
 	model = ps.instantiate()
 	add_child(model)
@@ -74,6 +113,11 @@ func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := tr
 	player.name = "Anim"
 	model.add_child(player)
 	player.root_node = player.get_path_to(model)
+	var lib_key := "%s|%s" % [body_path, ",".join(anims)]
+	if _libs.has(lib_key): # this model's clips are made already
+		player.add_animation_library("", _libs[lib_key])
+		play("idle")
+		return
 	var lib := AnimationLibrary.new()
 	var skel_path := str(model.get_path_to(skeleton))
 	var char_rest := skeleton.get_bone_rest(skeleton.find_bone("mixamorig_Hips")).origin
@@ -118,6 +162,7 @@ func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := tr
 		inst.queue_free()
 	if lib.has_animation("walk") and not lib.has_animation("climb"): # going up stairs (the sniper's tower)
 		lib.add_animation("climb", _climb_anim(lib.get_animation("walk")))
+	_libs[lib_key] = lib
 	player.add_animation_library("", lib)
 	play("idle")
 

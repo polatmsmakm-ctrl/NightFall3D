@@ -46,6 +46,15 @@ func _ready() -> void:
 	for a in m.find_children("*", "AudioStreamPlayer3D", false, false):
 		if a.stream == m.sounds.rope: one_shot = a.bus
 	print("one-shot (rope) bus=", one_shot)
+	# ---------- «Leave the match» at the top of the settings ----------
+	Gfx.open_settings()
+	await frames(2)
+	print(("  ok   " if Gfx._exit_btn.text == "Leave the match" else "  FAIL ") + "settings: Leave the match in a round (%s)" % Gfx._exit_btn.text)
+	Gfx._exit_game()
+	print(("  ok   " if Gfx._exit_btn.text == "Tap again to exit" and m.started else "  FAIL ") + "the first tap only arms it")
+	Gfx._toggle()
+	await frames(2)
+	print(("  ok   " if Gfx._exit_btn.text == "Leave the match" and not Gfx.menu_open else "  FAIL ") + "closing the panel disarms it")
 	# ---------- the tools stay locked ----------
 	print("locked: dot=", m.dev_dot, " esp nodes=", m.esp_nodes.size())
 	var walk_locked: float = m.WALK.survivor

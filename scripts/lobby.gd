@@ -37,6 +37,7 @@ const P_STALK := [Vector2(1222.0, 604.0), Vector2(892.0, 598.0), Vector2(1112.0,
 
 var stock: Array[Node3D] = []     # the shipped cast, shown when we are not in a room
 var cast := {}                  # other players in the room: name -> {rig, tag}
+var _cast_later := []           # [players, me]: set_cast loads one new model a frame, the rest come next frame
 var me_rig: CharacterRig
 var me_char := ""
 var me_name := ""
@@ -754,6 +755,8 @@ func focus(on: bool) -> void:
 ## `players` is the room list ([{name, role, char}]); empty shows the shipped cast again.
 func set_cast(players: Array, me: String) -> void:
 	me_name = me
+	_cast_later = []
+	var cold := 0 # models read from disk this call: one a frame, so the camp never stops for all of them at once
 	var want := {}
 	var seat := 0
 	for p in players:
@@ -775,6 +778,11 @@ func set_cast(players: Array, me: String) -> void:
 				_place_seat(cast[n].rig, int(want[n].seat))
 			continue
 		var d: Dictionary = want[n]
+		if not CharacterRig.is_warm(str(d.char)):
+			cold += 1
+			if cold > 1: # the rest next frame
+				_cast_later = [players, me]
+				continue
 		var r := CharacterRig.new()
 		add_child(r)
 		var killer: bool = d.role == "killer"
@@ -1213,6 +1221,9 @@ func _tick_air(dt: float, tt: float) -> void:
 		shade.visible = map_id in ["forest", "village"] # it needs trees to pass behind
 
 func _process(dt: float) -> void:
+	if not _cast_later.is_empty():
+		var later: Array = _cast_later
+		set_cast(later[0], later[1])
 	_tick_emotes(dt)
 	_tick_stalker(dt)
 	_tick_song(dt)

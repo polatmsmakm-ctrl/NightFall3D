@@ -107,6 +107,7 @@ var minimap: Control
 var hud_layer: CanvasLayer
 var grade: ColorRect          # the full-screen grade (vignette + grain)
 var results: NFResults # the end-of-round stage, built when the round is over
+var _starting := false # _start is between its first frame and `started` (it waits for the loading screen)
 var started := false
 var cfg := {}
 var offline := false
@@ -259,7 +260,8 @@ func results_shown() -> bool:
 func _start(c: Dictionary) -> void:
 	Crumbs.listen()
 	Crumbs.mark("round start: %s %s" % [str(c.get("map", "")), str(c.get("theme", ""))])
-	if started: return
+	if started or _starting: return
+	_starting = true
 	cfg = c
 	offline = c.get("offline", false)
 	my_name = str(c.me)
@@ -293,13 +295,24 @@ func _start(c: Dictionary) -> void:
 	for p in c.players: chars[str(p.name)] = str(p.char)
 	Net.last_char = str(chars.get(my_name, Net.last_char)) # the one who stands at the fire next time
 	Net.save()
+	# Let the loading screen come up first. Everything below (every player's model, the sounds, the
+	# HUD) used to run in the same frame as the tap on PLAY, so the phone sat frozen on the menu with
+	# nothing on screen for seconds. Now the map builds behind the loading screen while they load,
+	# one player a frame.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not is_instance_valid(world): return
 	for p in c.players:
 		if str(p.name) == my_name:
 			my_role = str(p.role)
 			_build_player(str(p.char), world.spawn_point(my_role, int(p.slot)))
+	await get_tree().process_frame
 	_build_audio()
 	for p in c.players:
-		if str(p.name) != my_name: _add_remote(p)
+		if str(p.name) != my_name:
+			await get_tree().process_frame
+			if not is_instance_valid(world): return
+			_add_remote(p)
 	for p in c.players:
 		if offline and p.get("bot", false) and remotes.has(str(p.name)): # the computer killer
 			bot = NFBot.new()
@@ -331,6 +344,7 @@ func _start(c: Dictionary) -> void:
 		if world.heli_spot != Vector3.INF: lay.k = xz.call(world.heli_spot) # the rescue helicopter's ladder
 		if world.kship_spot != Vector3.INF: lay.q = xz.call(world.kship_spot) # the Moon: the killer's spaceship
 		Net.send({"t": "layout", "d": lay})
+	_starting = false
 	started = true
 
 func _build_player(char_name: String, at: Vector3) -> void:
@@ -2760,10 +2774,16 @@ func _draw_map(o: Vector2, side: float, big: bool) -> void:
 	var c := o + Vector2(side, side) / 2.0
 	var inside := func(v: Vector2) -> Vector2: return v.clamp(o + Vector2(5, 5), o + Vector2(side - 5.0, side - 5.0)) # out on a road: on the edge
 	var u := 1.0 if not big else 2.2 # marker scale
-	minimap.draw_rect(Rect2(o, Vector2(side, side)), Color(0.02, 0.03, 0.05, 0.9 if big else 0.6))
-	minimap.draw_rect(Rect2(o, Vector2(side, side)), Color(1, 1, 1, 0.5), false, 2.0)
+	if big: minimap.draw_rect(Rect2(-minimap.position, get_viewport().get_visible_rect().size), Color(0, 0, 0, 0.55)) # the round dims behind it
+	minimap.draw_rect(Rect2(o, Vector2(side, side)), Color(0.015, 0.012, 0.014, 0.94 if big else 0.82))
 	var wl := NightWorld.WALL * k
-	minimap.draw_rect(Rect2(c - Vector2(wl, wl), Vector2(wl, wl) * 2.0), Color(0.2, 0.17, 0.11, 0.55) if world.map_id in ["fareej", "rubkhali"] else (Color(0.12, 0.12, 0.13, 0.6) if world.map_id == "garage" else Color(0.1, 0.13, 0.1, 0.55)))
+	var ground := Color(0.2, 0.17, 0.11) if world.map_id in ["fareej", "rubkhali"] else (Color(0.12, 0.12, 0.13) if world.map_id == "garage" else (Color(0.2, 0.2, 0.22) if world.map_id == "moon" else Color(0.1, 0.13, 0.1)))
+	minimap.draw_texture_rect(_map_plate(), Rect2(c - Vector2(wl, wl), Vector2(wl, wl) * 2.0), false, ground * 2.4) # stained ground, darker at the edges
+	if world.map_id == "moon": # its craters
+		for cr in world.craters:
+			var cc := c + Vector2(float(cr[0]), float(cr[1])) * k
+			minimap.draw_circle(cc, float(cr[2]) * k, Color(0, 0, 0, 0.28), true, -1.0, true)
+			minimap.draw_arc(cc, float(cr[2]) * k, 0, TAU, 28, Color(0.75, 0.78, 0.85, 0.22), 1.0, true)
 	if world.map_id == "fareej": # streets
 		for st in [[-30.0, -47.0, 150.0, 7.0], [-30.0, 47.0, 150.0, 7.0], [-28.0, 0.0, 142.0, 8.0], [-13.0, 0.0, 7.0, 94.0]]:
 			minimap.draw_rect(Rect2(c + Vector2(st[0] - st[2] / 2.0, st[1] - st[3] / 2.0) * k, Vector2(st[2], st[3]) * k), Color(0.32, 0.32, 0.34))
@@ -2807,13 +2827,15 @@ func _draw_map(o: Vector2, side: float, big: bool) -> void:
 			NFIcons.draw(minimap, "gate", gpc, 6.5 * u, Color(0.4, 1, 0.5) if open else Color(1, 0.3, 0.25))
 		if open: minimap.draw_arc(gpc, 10.0 * u, 0, TAU, 24, Color(0.4, 1, 0.5), 1.8 * u)
 		if p.y > 1.0: _roof_badge(gpc + Vector2(0, 11) * u, u)
-	minimap.draw_rect(Rect2(c - Vector2(wl, wl), Vector2(wl, wl) * 2.0), Color(0.85, 0.85, 0.8, 0.8), false, 2.0 * u)
+	minimap.draw_rect(Rect2(c - Vector2(wl, wl), Vector2(wl, wl) * 2.0), Color(0.55, 0.12, 0.1, 0.9), false, 2.0 * u, true)
 	for b in world.buildings:
 		minimap.draw_set_transform(c + Vector2(b[0], b[1]) * k, -b[2], Vector2.ONE)
 		var r := Rect2(-Vector2(b[3], b[4]) * k / 2.0, Vector2(b[3], b[4]) * k)
-		minimap.draw_rect(r, Color(0.5, 0.46, 0.38))
-		minimap.draw_rect(r, Color(0.8, 0.76, 0.66), false, 1.0)
+		minimap.draw_rect(Rect2(r.position + Vector2(1.5, 1.5), r.size), Color(0, 0, 0, 0.5)) # its shadow
+		minimap.draw_rect(r, Color(0.36, 0.33, 0.3))
+		minimap.draw_rect(r, Color(0.62, 0.56, 0.5), false, 1.0, true)
 		minimap.draw_line(Vector2(-1.0 * k, b[4] * k / 2.0), Vector2(1.0 * k, b[4] * k / 2.0), Color(0.1, 0.1, 0.1), 2.0) # door
+	minimap.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE) # back to the map's own frame (the Moon has no market to do it)
 	if world.map_id == "garage": # the car park: the stair cores and the cross walls, no market
 		for t in world.garage_tiles:
 			var tc: int = int(t.c)
@@ -2892,13 +2914,17 @@ func _draw_map(o: Vector2, side: float, big: bool) -> void:
 		if my_role == "survivor" and r.role == "survivor" and r.node.visible:
 			var p: Vector3 = r.node.position
 			var rp: Vector2 = inside.call(c + Vector2(p.x, p.z) * k)
-			minimap.draw_circle(rp, 3.5 * u, Color(0.4, 0.8, 1))
+			minimap.draw_circle(rp, 4.6 * u, Color(0, 0, 0, 0.7), true, -1.0, true)
+			minimap.draw_circle(rp, 3.4 * u, Color(0.4, 0.8, 1), true, -1.0, true)
 			if big: _map_text(rp + Vector2(8, 5), n, 15, Color(0.6, 0.85, 1))
 	var me: Vector2 = inside.call(c + Vector2(body.position.x, body.position.z) * k)
 	var f := Vector2(-sin(yaw), -cos(yaw))
 	var sd := Vector2(-f.y, f.x)
-	minimap.draw_colored_polygon(PackedVector2Array([me + f * 8.0 * u, me - f * 4.0 * u + sd * 5.0 * u, me - f * 4.0 * u - sd * 5.0 * u]),
-		Color(1, 0.3, 0.3) if my_role == "killer" else Color(1, 1, 1))
+	var arrow := PackedVector2Array([me + f * 8.0 * u, me - f * 4.0 * u + sd * 5.0 * u, me - f * 4.0 * u - sd * 5.0 * u])
+	minimap.draw_circle(me, 9.0 * u, Color(1, 0.3, 0.25, 0.12) if my_role == "killer" else Color(1, 1, 1, 0.1), true, -1.0, true) # a soft glow
+	minimap.draw_colored_polygon(arrow, Color(1, 0.3, 0.3) if my_role == "killer" else Color(1, 1, 1))
+	arrow.append(arrow[0])
+	minimap.draw_polyline(arrow, Color(0, 0, 0, 0.85), 1.4 * u, true)
 	if world.power_box != Vector3.INF: # the power box: everyone can find it (yellow, red while it is cut)
 		var bp := c + Vector2(world.power_box.x, world.power_box.z) * k
 		var on: bool = rules.grid
@@ -2933,7 +2959,69 @@ func _draw_map(o: Vector2, side: float, big: bool) -> void:
 			_map_text(Vector2(lx + 20, ly), it[2], 14, Color(0.9, 0.9, 0.9))
 			lx += side / items.size()
 	else:
-		_map_text(o + Vector2(4, side + 16), "Tap to enlarge", 13, Color(1, 1, 1, 0.45))
+		_map_text(o + Vector2(4, side + 16), "Tap to enlarge", 13, Color(0.85, 0.75, 0.72, 0.5))
+	_map_frame(o, side, big)
+
+## The minimap's look: one texture made once a launch — dark ground with stains and grime, a few dried
+## blood spatters, darker toward the edges (it is tinted with the map's own colour when drawn).
+static var _plate: ImageTexture
+static func _map_plate() -> ImageTexture:
+	if _plate: return _plate
+	var n := 192
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var a := FastNoiseLite.new()
+	a.seed = 13; a.frequency = 0.018; a.fractal_octaves = 4
+	var b := FastNoiseLite.new()
+	b.seed = 71; b.frequency = 0.09; b.fractal_octaves = 2
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6
+	var spots := [] # dried blood: [x, y, r]
+	for i in 7: spots.append([rng.randf_range(10, n - 10), rng.randf_range(10, n - 10), rng.randf_range(3.0, 9.0)])
+	for y in n:
+		for x in n:
+			var stain := a.get_noise_2d(x, y) * 0.5 + 0.5
+			var grit := b.get_noise_2d(x, y) * 0.5 + 0.5
+			var e := Vector2(x - n / 2.0, y - n / 2.0).length() / (n * 0.5)
+			var v := (0.22 + 0.2 * stain + 0.08 * grit) * clampf(1.15 - e * e * 0.55, 0.45, 1.0)
+			var col := Color(v, v, v, 0.95)
+			for sp in spots:
+				var d := Vector2(x - sp[0], y - sp[1]).length()
+				var r: float = sp[2] * (0.75 + 0.5 * grit)
+				if d < r: col = col.lerp(Color(0.34, 0.03, 0.03, 0.95), clampf((r - d) / 2.5, 0.0, 0.85))
+			img.set_pixel(x, y, col)
+	_plate = ImageTexture.create_from_image(img)
+	return _plate
+
+## Its frame: a rusted iron edge with a dried-blood rim, bolts in the corners, and blood running off
+## the bottom edge.
+func _map_frame(o: Vector2, side: float, big: bool) -> void:
+	var r := Rect2(o, Vector2(side, side))
+	var w := 4.0 if big else 3.0
+	minimap.draw_rect(r.grow(w * 0.5), Color(0.08, 0.06, 0.06, 0.95), false, w * 2.0, true) # iron
+	minimap.draw_rect(r.grow(w * 1.4), Color(0, 0, 0, 0.6), false, 1.5, true) # its shadow
+	minimap.draw_rect(r, Color(0.45, 0.06, 0.05, 0.95), false, 1.6, true) # dried blood on the inner lip
+	var cl := side * 0.12
+	var cc := Color(0.5, 0.07, 0.06)
+	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1)]:
+		var p: Vector2 = o + corner * side
+		var sx := 1.0 if corner.x == 0.0 else -1.0
+		var sy := 1.0 if corner.y == 0.0 else -1.0
+		minimap.draw_polyline(PackedVector2Array([p + Vector2(0, sy * cl), p, p + Vector2(sx * cl, 0)]), cc, w * 0.9, true)
+		minimap.draw_circle(p + Vector2(sx, sy) * w * 1.6, w * 0.65, Color(0.32, 0.3, 0.28), true, -1.0, true) # a bolt
+	# blood running off the bottom edge, clear of «Tap to enlarge» (fixed places; a drop gathers and falls)
+	if not big:
+		var t := Time.get_ticks_msec() / 1000.0
+		for i in 3:
+			var x: float = o.x + side * float([0.66, 0.79, 0.92][i])
+			var run: float = float([4.0, 8.0, 5.5][i])
+			var top := o.y + side + w
+			var cr := Color(0.42, 0.03, 0.03, 0.92)
+			minimap.draw_line(Vector2(x, top - 1.0), Vector2(x, top + run), cr, 1.8, true)
+			minimap.draw_circle(Vector2(x, top + run), 1.8, cr, true, -1.0, true)
+			var fall := fmod(t * 0.35 + i * 0.31, 1.0)
+			if fall > 0.7:
+				minimap.draw_circle(Vector2(x, top + run + (fall - 0.7) * 20.0), 1.2, Color(cr.r, cr.g, cr.b, 1.0 - (fall - 0.7) / 0.3), true, -1.0, true)
+	else: _map_text(o + Vector2(14.0, 30.0), "N ↑", 18, Color(0.8, 0.25, 0.2))
 
 # ---------------- context: what each button would do right now ----------------
 ## Close enough to touch: flat distance, and no more than a storey apart — the car park has a

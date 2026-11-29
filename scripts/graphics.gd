@@ -324,6 +324,9 @@ func quiet(seconds: float) -> void:
 	_t = 0.0; _frames = 0; _bad = 0
 
 func _process(dt: float) -> void:
+	if _exit_armed > 0.0:
+		_exit_armed -= dt
+		if _exit_armed <= 0.0: _exit_label()
 	_t += dt; _frames += 1
 	if _warm > 0.0 or _quiet > 0.0:
 		_warm = maxf(_warm - dt, 0.0); _quiet = maxf(_quiet - dt, 0.0); _t = 0.0; _frames = 0
@@ -418,6 +421,9 @@ func _build_ui() -> void:
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(v)
 	var title := Label.new(); title.text = "Settings"; title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; v.add_child(title)
+	_exit_btn = Button.new(); _exit_btn.custom_minimum_size.y = 52 # at the top, where it is found at once
+	_exit_btn.pressed.connect(_exit_game); NFUI.dress(_exit_btn, "exit"); v.add_child(_exit_btn)
+	_exit_btn.modulate = Color(1, 0.6, 0.55)
 	_vol_row(v, "master", "Sound")
 	var det := Button.new(); det.text = "Details"; det.custom_minimum_size.y = 44
 	det.pressed.connect(func() -> void:
@@ -474,6 +480,39 @@ func _build_ui() -> void:
 	var close := Button.new(); close.text = "Close"; close.custom_minimum_size.y = 52
 	close.pressed.connect(_toggle); NFUI.dress(close, "exit"); v.add_child(close)
 	_refresh()
+
+## «Exit»: in a round it takes me out of it (back to the menu; online the room goes on without me),
+## on the menu it closes the game. The first tap arms it and the second, within 3 s, does it, so a
+## stray touch never throws anyone out of a round.
+var _exit_btn: Button
+var _exit_armed := 0.0
+
+func _round() -> Node: # the game scene while a round is on, else null
+	for n in get_tree().root.get_children():
+		if n.has_method("_to_menu") and bool(n.get("started")): return n
+	return null
+
+func _in_round() -> bool:
+	return _round() != null
+
+func _exit_label() -> void:
+	if _exit_btn == null or not is_instance_valid(_exit_btn): return
+	if _exit_armed > 0.0: _exit_btn.text = "Tap again to exit"
+	else: _exit_btn.text = "Leave the match" if _in_round() else "Exit game"
+
+func _exit_game() -> void:
+	if _exit_armed <= 0.0:
+		_exit_armed = 3.0
+		_exit_label()
+		return
+	_exit_armed = 0.0
+	if not _in_round():
+		get_tree().quit()
+		return
+	_toggle() # close the panel first
+	var m := _round()
+	if bool(m.get("offline")) or not Net.in_room(): m.call("_to_menu")
+	else: Net.send({"t": "leave"}) # the server answers with no room, and main goes back to the menu
 
 ## The touch-layout editor, reachable without leaving the round (the game ignores input while it is up).
 func _edit_controls() -> void:
@@ -627,5 +666,7 @@ func open_settings() -> void:
 func _toggle() -> void:
 	menu_open = not menu_open
 	_panel.visible = menu_open
+	_exit_armed = 0.0
+	_exit_label()
 	if menu_open: _refresh()
 	if not menu_open: _warm = 2.0

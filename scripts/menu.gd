@@ -388,7 +388,20 @@ func _on_camp_tap(e: InputEvent) -> void:
 	_refresh()
 
 ## The opening shot: the poster over everything, thinning out as the camera comes down.
+var _warm_t := 1.0 # the character page: when to load the next character along, ahead of the swipe
+
 func _process(_dt: float) -> void:
+	_warm_t -= _dt
+	if page == "chars" and _warm_t <= 0.0 and lobby != null and is_instance_valid(lobby):
+		_warm_t = 0.7
+		var list := _char_list() # the ones either side of me, so the next swipe is instant
+		var i := list.find(_my_char())
+		if i >= 0 and list.size() > 1:
+			for d in ([1, -1] if Gfx.weak else [1, -1, 2, -2]):
+				var id := str(list[(i + d + list.size() * 2) % list.size()])
+				if not CharacterRig.is_warm(id, true):
+					CharacterRig.warm(id, true)
+					break
 	if lobby == null or not is_instance_valid(lobby):
 		if poster: poster.visible = false
 		return
@@ -418,6 +431,7 @@ func _step(d: int) -> void:
 	if i < 0: i = 0
 	var id := str(list[(i + d + list.size()) % list.size()])
 	NFUI.click()
+	_warm_t = 1.2 # let it slide in before loading the next one
 	if _offline_flow(): off_char = id
 	else:
 		want_char = id # the room answers with a new player list; show it now so it feels instant
