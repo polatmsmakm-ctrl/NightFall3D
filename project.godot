@@ -11,6 +11,7 @@ Aud="*res://scripts/audio.gd"
 Voice="*res://scripts/voice.gd"
 Gfx="*res://scripts/graphics.gd"
 Net="*res://scripts/net.gd"
+Chat="*res://scripts/chat.gd"
 Dev="*res://scripts/dev.gd"
 
 [display]

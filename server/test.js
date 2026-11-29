@@ -118,6 +118,20 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(mateSurv.count('sig') === 1, 'a survivor signal reaches the other survivor');
   ok(theKiller.count('sig') === kBefore, 'the killer never sees survivor signals');
 
+  // --- text chat: everyone, or team (survivors only) ---
+  const kc = theKiller.count('chat');
+  sender.send({ t: 'chat', m: 'hello all' });
+  await wait(200);
+  ok(mateSurv.count('chat') === 1 && theKiller.count('chat') === kc + 1, 'a chat to all reaches everyone');
+  await wait(700);
+  sender.send({ t: 'chat', m: 'gen at the market', team: true });
+  await wait(200);
+  ok(mateSurv.count('chat') === 2 && theKiller.count('chat') === kc + 1, 'a team chat skips the killer');
+  ok(mateSurv.last('chat').team === true && mateSurv.last('chat').m === 'gen at the market', 'it arrives marked team');
+  sender.send({ t: 'chat', m: 'flood' });
+  await wait(200);
+  ok(mateSurv.count('chat') === 2, 'a second message inside 0.6 s is dropped');
+
   // --- the round's event and the call to prayer come from the room seed ---
   const { Rules } = require(`${__dirname}/rules.js`);
   const r1 = new Rules(st.players, st.seed);

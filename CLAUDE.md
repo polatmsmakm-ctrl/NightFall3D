@@ -1711,3 +1711,19 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
   every join; the first tap asks iOS for the mic.
 - `tools/voice.tscn` tests it with a fake GME (`tools/voice_fake.gd`). Nothing can be heard off the
   iPhone. IPA parts are now named `Nightfall-<run>.ipa.partaa…` so a browser never renames them.
+- **Built**: the plugin workflow ran on CI and committed `addons/nfvoice` (nfvoice.xcframework + the four
+  dynamic GME helper frameworks as `[dependencies]`; GMESDK itself is static and linked in, plus
+  `libiconv`). Tencent's GME iOS SDK 2.9.15 is downloaded by the workflow from Tencent's public link.
+  On desktop and in the headless tests Godot prints "No GDExtension library found … linux": harmless.
+- **The owner's GME app**: «NightFall», AppID 1500000451, billed by minutes (free under 10,000 a month;
+  the 5,000 PCU plan refused it: it is only for PCU-billed apps). No card on the account. The key is
+  only in the GitHub secret `GME_KEY` and in his Tencent console.
+
+## Text chat (`scripts/chat.gd`, autoload `Chat`)
+- In an online room (lobby and round): a «Chat» pill left of Settings (the voice pills move left of it),
+  a line to type in high on the screen (above the iPhone keyboard) with Send, ✕ and, for survivors,
+  «All» / «Team». The last 6 lines show on the left and fade after 12 s (8 solid while open); «[TEAM]» in
+  blue, the killer's name in red; the pill counts unread lines. Leaving the room clears it.
+- Server (`server.js` `chat`, **Render deploy**): `{t:"chat", m, team}` → `{t:"chat", n, m, team}` to the
+  rest of the room; team skips the killer, the killer cannot send team; 120 characters, one message per
+  0.6 s. `node server/test.js` covers it; `tools/chat.tscn` the phone side; `tools/shot38.tscn` photographs both.

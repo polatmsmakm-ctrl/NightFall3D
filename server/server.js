@@ -385,6 +385,21 @@ const handlers = {
     const k = Math.min(2, Math.max(0, Math.floor(Number(m.k) || 0)));
     for (const x of r.members) if (x !== c && x.role === c.role) send(x, { t: 'sig', n: c.name, k, p });
   },
+  chat(c, m) { // text chat in the room (lobby and round): everyone, or «Team» = survivors only
+    const r = c.room;
+    if (!r) return;
+    const text = String(m.m || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120);
+    if (!text) return;
+    const now = Date.now();
+    if (c.chatAt && now - c.chatAt < 600) return; // no flooding
+    c.chatAt = now;
+    const team = m.team === true && c.role !== 'killer';
+    for (const x of r.members) {
+      if (x === c) continue;
+      if (team && x.role === 'killer') continue;
+      send(x, { t: 'chat', n: c.name, m: text, team });
+    }
+  },
   ev(c, m) { // a player's input; the server referees and tells everyone what happened
     const r = c.room;
     if (!r || r.state !== 'game' || !r.rules || typeof m.d !== 'object' || m.d === null) return;

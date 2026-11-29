@@ -305,7 +305,8 @@ func _refresh() -> void:
 	_team_b.modulate = Color(0.55, 0.85, 1.0) if team_only else Color(1, 1, 1, 0.85)
 	# to the left of the Settings button (top right), clear of the safe-area edge
 	var w := _box.get_combined_minimum_size().x
-	_box.position = Vector2(vp.x - ins.y - 150.0 - 12.0 - w, 8.0)
+	var cw: float = Chat.pill_width() # the Chat pill sits between Settings and these
+	_box.position = Vector2(vp.x - ins.y - 150.0 - 12.0 - cw - w, 8.0)
 	var who: Array = []
 	for n in talking:
 		if float(talking[n]) > 0.0: who.append(Net.display_of(n))
@@ -315,7 +316,7 @@ func _refresh() -> void:
 	if note != "": t = note if t == "" else t + "\n" + note
 	if team_only and not killer: t = ("Team only — the killer can't hear you" + ("\n" + t if t != "" else ""))
 	_talk_l.text = t
-	_talk_l.position = Vector2(vp.x - ins.y - 150.0 - 12.0 - maxf(w, 300.0), 54.0)
+	_talk_l.position = Vector2(vp.x - ins.y - 150.0 - 12.0 - cw - maxf(w, 300.0), 54.0)
 	_talk_l.size = Vector2(maxf(w, 300.0), 60.0)
 	_talk_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 

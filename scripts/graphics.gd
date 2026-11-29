@@ -387,7 +387,7 @@ func _step_up() -> void:
 func in_ui(pos: Vector2) -> bool:
 	if menu_open: return true
 	var w := get_viewport().get_visible_rect().size.x
-	return (pos.x > w - 150.0 and pos.y < 80.0) or Voice.in_ui(pos)
+	return (pos.x > w - 150.0 and pos.y < 80.0) or Voice.in_ui(pos) or Chat.in_ui(pos)
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new(); layer.layer = 20; add_child(layer)
