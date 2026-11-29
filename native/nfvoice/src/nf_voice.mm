@@ -3,6 +3,7 @@
 
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
+#import <objc/message.h>
 #import "GMESDK/TMGEngine.h"
 #import "GMESDK/QAVAuthBuffer.h"
 
@@ -123,6 +124,33 @@ int NFVoiceGME::set_volume(int vol) {
 	return (int)[[[ITMGContext GetInstance] GetAudioCtrl] SetSpeakerVolume:vol];
 }
 
+// GME's real-time voice changer (needs libgmesoundtouch, linked by voice-plugin.yml): what the others
+// in the room hear from my mic. The selectors are looked up at run time, so a header that names them
+// differently (the docs and the 2.9 headers disagree on case elsewhere) costs the effect, not the build.
+static id call_obj(id target, NSString *name) {
+	SEL s = NSSelectorFromString(name);
+	if (target == nil || ![target respondsToSelector:s]) return nil;
+	return ((id (*)(id, SEL))objc_msgSend)(target, s);
+}
+
+static int call_int(id target, NSArray<NSString *> *names, int arg) {
+	for (NSString *n in names) {
+		SEL s = NSSelectorFromString(n);
+		if (target != nil && [target respondsToSelector:s]) return ((int (*)(id, SEL, int))objc_msgSend)(target, s, arg);
+	}
+	return -1000; // not found in this SDK
+}
+
+int NFVoiceGME::set_voice_type(int type) {
+	id fx = call_obj([ITMGContext GetInstance], @"GetAudioEffectCtrl");
+	return call_int(fx, @[@"SetVoiceType:", @"setVoiceType:"], type);
+}
+
+int NFVoiceGME::set_loopback(bool on) {
+	id ac = call_obj([ITMGContext GetInstance], @"GetAudioCtrl");
+	return call_int(ac, @[@"EnableLoopBack:", @"enableLoopBack:"], on ? 1 : 0);
+}
+
 int NFVoiceGME::set_team(int team) {
 	return (int)[[ITMGContext GetInstance] SetRangeAudioTeamID:team];
 }
@@ -186,6 +214,8 @@ void NFVoiceGME::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_mic", "on"), &NFVoiceGME::set_mic);
 	ClassDB::bind_method(D_METHOD("set_speaker", "on"), &NFVoiceGME::set_speaker);
 	ClassDB::bind_method(D_METHOD("set_volume", "vol"), &NFVoiceGME::set_volume);
+	ClassDB::bind_method(D_METHOD("set_voice_type", "type"), &NFVoiceGME::set_voice_type);
+	ClassDB::bind_method(D_METHOD("set_loopback", "on"), &NFVoiceGME::set_loopback);
 	ClassDB::bind_method(D_METHOD("set_team", "team"), &NFVoiceGME::set_team);
 	ClassDB::bind_method(D_METHOD("set_team_only", "on"), &NFVoiceGME::set_team_only);
 	ClassDB::bind_method(D_METHOD("tick_position", "range"), &NFVoiceGME::tick_position);

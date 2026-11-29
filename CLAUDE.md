@@ -1779,3 +1779,14 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
   it wobbling (`r_wob`, seen on every phone), flames follow the thrust (`_motion` works the push out
   from the motion on every phone), the chase camera lags under thrust, a G-meter for the crew and a
   fuel gauge for the pilot, and the pad rocket **pitches over** downrange as it climbs.
+
+## The killer's voice changer (29 Nov, night)
+- «Killer voice» in Settings (under the voice rows): Off / Deep / Heavy / Beast / Demon =
+  GME's real-time `SetVoiceType` 0 / 2 Uncle / 4 Fatty / 8 Animal / 5 Heavy metal (`Voice.KILLER_VOICES`,
+  saved as `killer_voice` in `user://voice.cfg`, off by default). Applied by `Voice._process` only while
+  I am in the voice room as the killer (a survivor's is always 0), re-applied after the mic opens (`_fx`).
+  «Hear myself (test the voice)» turns on GME's loop-back while the mic is open (`hear_me`, `set_loopback`).
+- Native: `NFVoiceGME.set_voice_type` / `set_loopback` look the selectors up at run time
+  (`GetAudioEffectCtrl` → `SetVoiceType:` or `setVoiceType:`; `GetAudioCtrl` → `EnableLoopBack:`), so a
+  header that spells them differently costs the effect, not the build. Needs `libgmesoundtouch` (linked).
+  Nothing goes through our server. `tools/voice.tscn` checks it with the fake GME.

@@ -13,6 +13,8 @@ func set_volume(v): calls.append(["volume", v]); return 0
 func set_team(t): calls.append(["team", t]); return 0
 func set_team_only(on): calls.append(["team_only", on]); return 0
 func tick_position(r): pass
+func set_voice_type(t): calls.append(["fx", t]); return 0
+func set_loopback(on): calls.append(["loop", on]); return 0
 func pop_events():
 	var e = events; events = []; return e
 func mic_permission(): return perm

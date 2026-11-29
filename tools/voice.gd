@@ -55,6 +55,20 @@ func _ready() -> void:
 	Voice.toggle_mic()
 	ok(Voice.state == "denied" and not Voice.mic, "a refused mic says so")
 	Voice.state = "in"
+	# the killer's voice changer: off by default, then «Beast»; a survivor's voice is never changed
+	ok(f.last("fx") != null and f.last("fx")[1] == 0, "killer voice off by default (%s)" % [f.last("fx")])
+	Voice.mic = true
+	Voice.set_killer_voice(3)
+	await frames()
+	ok(Voice.killer_voice_name() == "Beast" and f.last("fx")[1] == 8, "Beast: GME's caged-animal voice (%s)" % [f.last("fx")])
+	Voice.set_hear_me(true)
+	await frames()
+	ok(f.last("loop") != null and f.last("loop")[1] == true, "hear myself: loop-back on")
+	Voice.set_hear_me(false)
+	Net.room.players[0].role = "survivor"; Net.room.players[1].role = "killer"
+	await frames()
+	ok(f.last("fx")[1] == 0 and f.last("loop")[1] == false, "back to a survivor: my own voice, loop-back off")
+	Voice.set_killer_voice(0)
 	# leaving the room
 	Net.room = {}
 	await frames()

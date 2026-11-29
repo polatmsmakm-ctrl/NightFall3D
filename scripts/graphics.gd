@@ -536,6 +536,29 @@ func _voice_rows(v: Control) -> void:
 	v.add_child(vb)
 	_num_row(v, "_voice", "Voice volume", 0.0, 200.0, 5.0, "%d%%", func() -> float: return float(Voice.volume),
 		func(x: float) -> void: Voice.set_volume(int(x)))
+	# the killer's voice changer: what the others hear while I play the killer (off by default)
+	var kv := Button.new()
+	kv.custom_minimum_size.y = 46
+	kv.text = "Killer voice: %s" % Voice.killer_voice_name()
+	kv.pressed.connect(func() -> void:
+		Voice.set_killer_voice((Voice.killer_voice + 1) % Voice.KILLER_VOICES.size())
+		kv.text = "Killer voice: %s" % Voice.killer_voice_name())
+	NFUI.dress(kv, "skull")
+	v.add_child(kv)
+	var hm := Button.new()
+	hm.custom_minimum_size.y = 46
+	hm.text = "Hear myself (test the voice): %s" % ("On" if Voice.hear_me else "Off")
+	hm.pressed.connect(func() -> void:
+		Voice.set_hear_me(not Voice.hear_me)
+		hm.text = "Hear myself (test the voice): %s" % ("On" if Voice.hear_me else "Off"))
+	NFUI.dress(hm, "speaker")
+	v.add_child(hm)
+	var kn := Label.new()
+	kn.text = "Only while you play the killer, with your mic on. Wear headphones to test."
+	kn.add_theme_font_size_override("font_size", 14)
+	kn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	kn.modulate = Color(0.85, 0.75, 0.7)
+	v.add_child(kn)
 
 ## A 0-100% volume row. The bus follows the slider while it is being dragged.
 func _vol_row(parent: Control, key: String, label: String) -> HBoxContainer:

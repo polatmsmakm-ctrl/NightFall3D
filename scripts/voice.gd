@@ -33,6 +33,14 @@ var enabled := true    # «Voice chat» in the settings
 var mic := false       # my mic open (off every time I join: nobody is on air by surprise)
 var team_only := false # survivors: «Team» — only survivors hear me (and I hear only them)
 var volume := 100      # what I hear, 0..200 (GME's speaker volume)
+## «Killer voice»: GME's real-time voice changer on my mic while I play the killer (the others hear it;
+## off as a survivor). [label, GME's ITMG_VOICE_TYPE]: 2 Uncle (a deeper, natural man's voice),
+## 4 Fatty (low and thick), 8 Animal (a caged beast's growl), 5 Heavy metal (a metallic demon).
+const KILLER_VOICES := [["Off", 0], ["Deep", 2], ["Heavy", 4], ["Beast", 8], ["Demon", 5]]
+var killer_voice := 0  # index into KILLER_VOICES (off by default: optional)
+var hear_me := false   # «Hear myself»: my own mic back in my ears, to try the voice (GME loop-back)
+var _fx := -1          # the voice type GME has now (-1: not set since joining / the mic opened)
+var _loop := false
 var state := "off"     # off / joining / in / error / denied (mic permission refused)
 var talking := {}      # username -> seconds the speaker icon still shows
 var note := ""         # the last thing worth saying on screen ("Mic blocked: allow it in Settings")
@@ -111,7 +119,21 @@ func toggle_mic() -> void:
 			return
 	mic = not mic
 	_gme.set_mic(mic)
+	_fx = -1 # GME takes the voice changer after the mic is open: set it again
 	_refresh()
+
+## The killer's voice: 0 = off. Applied (and re-applied) by _process while I am in and the killer.
+func set_killer_voice(i: int) -> void:
+	killer_voice = clampi(i, 0, KILLER_VOICES.size() - 1)
+	_save()
+	_fx = -1
+
+func killer_voice_name() -> String:
+	return str(KILLER_VOICES[killer_voice][0])
+
+func set_hear_me(on: bool) -> void:
+	hear_me = on
+	_fx = -1
 
 func toggle_team() -> void:
 	if my_role() == "killer": return
@@ -156,6 +178,15 @@ func _process(dt: float) -> void:
 			if t == TEAM_KILLER and team_only:
 				team_only = false
 				_gme.set_team_only(false)
+		# the killer's voice changer, and hearing myself to try it
+		var want_fx: int = int(KILLER_VOICES[killer_voice][1]) if t == TEAM_KILLER else 0
+		if want_fx != _fx and _gme.has_method("set_voice_type"):
+			_fx = want_fx
+			_gme.set_voice_type(want_fx)
+		var want_loop := hear_me and mic
+		if want_loop != _loop and _gme.has_method("set_loopback"):
+			_loop = want_loop
+			_gme.set_loopback(want_loop)
 		_pos_t -= dt
 		if _pos_t <= 0.0: # range voice wants a position now and then: everyone stands at the same spot
 			_pos_t = 1.0
@@ -174,6 +205,8 @@ func _join(r: String) -> void:
 	_team = TEAM_KILLER if my_role() == "killer" else TEAM_SURV
 	if _team == TEAM_KILLER: team_only = false
 	mic = false
+	_fx = -1
+	_loop = false
 	var res2 := int(_gme.enter(r, _key, _team, team_only))
 	_room = r
 	state = "joining"
@@ -184,8 +217,11 @@ func _join(r: String) -> void:
 
 func _leave() -> void:
 	if _gme and _room != "":
+		if _loop and _gme.has_method("set_loopback"): _gme.set_loopback(false)
 		_gme.set_mic(false)
 		_gme.leave()
+	_fx = -1
+	_loop = false
 	_room = ""
 	mic = false
 	talking = {}
@@ -199,6 +235,7 @@ func _on_event(e: Dictionary) -> void:
 		if bool(d.get("granted", false)) and state == "in":
 			mic = true
 			_gme.set_mic(true)
+			_fx = -1
 		elif not bool(d.get("granted", false)):
 			state = "denied" if state == "in" else state
 			note = "Mic blocked: allow NightFall in iPhone Settings > Privacy > Microphone"
@@ -328,10 +365,12 @@ func _load() -> void:
 	enabled = bool(c.get_value("v", "enabled", true))
 	team_only = bool(c.get_value("v", "team_only", false))
 	volume = int(c.get_value("v", "volume", 100))
+	killer_voice = clampi(int(c.get_value("v", "killer_voice", 0)), 0, KILLER_VOICES.size() - 1)
 
 func _save() -> void:
 	var c := ConfigFile.new()
 	c.set_value("v", "enabled", enabled)
 	c.set_value("v", "team_only", team_only)
 	c.set_value("v", "volume", volume)
+	c.set_value("v", "killer_voice", killer_voice)
 	c.save(CFG)

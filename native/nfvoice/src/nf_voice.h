@@ -25,6 +25,8 @@ public:
 	int set_mic(bool on);
 	int set_speaker(bool on);
 	int set_volume(int vol);
+	int set_voice_type(int type);
+	int set_loopback(bool on);
 	int set_team(int team);
 	int set_team_only(bool on);
 	void tick_position(int range);
