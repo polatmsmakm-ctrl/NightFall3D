@@ -1754,3 +1754,28 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
 - Local runs: the committed `.import` files of the big baked maps carry no `path=` lines, so a fresh
   checkout needs `godot --headless --import` (about 45 min here with `compress/high_quality=false` set
   locally on those files; never commit that change). `extreme`'s bot chase ("0 hits") is flaky.
+
+## Loading speed, the minimap, Exit, and the rocket's flight model (29 Nov, evening)
+- **Slow entering a round, making a room, switching characters**: every rig read its model and maps
+  again and re-made every clip. `CharacterRig` now keeps the last 8 models (4 on older phones,
+  `scene_of`, `_keep`) and each model's clips once (`_libs`); the character page loads the next ones
+  along ahead of the swipe (`menu._warm_t`, `CharacterRig.warm / is_warm`); the camp seats one new
+  model a frame (`NFLobby._cast_later`). **`main._start` is a coroutine now**: the loading screen and
+  the world first, then two frames, then the players (one a frame), the sounds and the HUD (`_starting`
+  guards a second call; `_on_net` and `_process` still wait for `started`).
+- **The minimap on the Moon**: the buildings' rotated `draw_set_transform` was never reset (the market's
+  drawing did it on the other maps; the Moon has none), so every icon after them was drawn off the map.
+  Reset after the loop. **Its look** (`_map_plate`, a stained plate made once, `_map_frame`): rusted iron
+  frame, dried-blood lip, bolts, blood dripping off the bottom (small map), outlined arrows and dots, the
+  Moon's craters, a dark wall line, the big map dims the round behind it.
+- **Exit in Settings** (`Gfx._exit_btn`, at the top): «Leave the match» in a round (online `leave`,
+  offline back to the menu), «Exit game» on the menu (`quit`); the first tap arms it for 3 s.
+- **The rocket flies like one** (`flight.gd`, phone side only): engines spool (`SPOOL_UP/DOWN`), weaker
+  retro-thrusters above the asked speed (`R_DEC` 12), **fuel** (`fuel`, `FUEL_BURN/BOOST/RETRO`; empty =
+  it coasts), lighter as it burns (`MASS_GAIN`), **side thrusters with momentum** (`RCS_A`, `SIDE_MAX`,
+  the stability assist `RCS_DAMP` brakes the drift where the stick is not pushing; her ship heavier), the
+  nose follows the real motion and banks into the push (`_orient`), puffs at the nose and tail
+  (`_build_rcs` / `_rcs`), a strike takes speed by the rock's size, throws the ship off its line and sets
+  it wobbling (`r_wob`, seen on every phone), flames follow the thrust (`_motion` works the push out
+  from the motion on every phone), the chase camera lags under thrust, a G-meter for the crew and a
+  fuel gauge for the pilot, and the pad rocket **pitches over** downrange as it climbs.

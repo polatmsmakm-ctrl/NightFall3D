@@ -24,7 +24,19 @@ const SYS_NAMES := ["Main Power", "Fuel Pumps", "Navigation", "Ignition Arm"]
 const SYS_ICONS := ["bolt", "gear", "star", "nitro"]
 const NAV_AHEAD := 1600.0   # the navigation screen looks this far down the line
 const R_ACC := 18.0         # the rocket gathers speed this fast (m/s²): 0 to cruise in about 13 s
-const R_DEC := 26.0         # and loses it this fast when the throttle comes back
+const R_DEC := 12.0         # its retro-thrusters: slower to shed speed than the main engines are to gain it
+# ---- the flight model (the owner: "more realistic"): momentum, thrusters, fuel, mass ----
+const SPOOL_UP := 0.9       # the engines take this long to come up to thrust (s)…
+const SPOOL_DOWN := 0.45    # …and this long to die back
+const RCS_A := 34.0         # the side thrusters: sideways push (m/s²); nothing slows the drift but them
+const RCS_DAMP := 22.0      # the flight computer's stability assist: kills the drift when the stick is let go
+const SIDE_MAX := 46.0      # the fastest it can slide sideways
+const FUEL_BURN := 0.45     # % of the tank a second at full throttle (about 130 s at full = 58%)
+const FUEL_BOOST := 0.9     # % more a second while the boost burns
+const FUEL_RETRO := 0.35    # % a second while the retro-thrusters slow it
+const MASS_GAIN := 0.3      # an empty tank: this much more push for the same thrust (lighter)
+const G0 := 9.81
+const WOBBLE_DECAY := 1.6   # a strike's wobble dies down this fast
 const K_ACC := 16.0         # her ship
 const SEAT_S := 0.85        # the riders in the cabin, at this scale
 const EYE_UP := 0.6         # the inside camera: this far over the seat's hips
@@ -89,6 +101,17 @@ var shown := false          # the flight's own camera is in use on this phone
 var bot_k := false          # trial mode: the computer killer flies (this phone flies her)
 var bot_wait := -1.0
 var throttle := 0.0         # the pilot's lever, 0..1 of the cruise speed
+var fuel := 100.0           # % in the rocket's tank (on the pilot's phone; the others see it coast)
+var r_spool := 0.0          # the rocket's engines: how much of their thrust they give right now
+var k_spool := 0.0
+var r_acc := Vector3.ZERO   # how it is being pushed, worked out from its motion (every phone: flames, thrusters, G)
+var k_acc := Vector3.ZERO
+var r_prev := Vector3.ZERO
+var k_prev := Vector3.ZERO
+var r_wob := 0.0            # a strike's wobble (roll and yaw shaking it about), dying down
+var k_wob := 0.0
+var rcs: Array = []         # the rocket's side-thruster puffs: [node, direction it pushes the ship]
+var gee := 0.0              # what the crew feels (G), smoothed
 var lever_id := -2          # the touch on the lever (-1 the mouse, -2 none)
 var inside := true          # the camera in the cabin, at my seat: first person, the default aboard
 var cabin: Node3D           # the cabin inside the rocket: eight seats
@@ -295,6 +318,7 @@ func _make_rocket() -> Node3D:
 	r_light.omni_range = 45.0
 	r_light.position = Vector3(0, 0, tail + 6.0)
 	n.add_child(r_light)
+	_build_rcs(n)
 	var key := OmniLight3D.new() # a soft light on its body so it reads against the black
 	key.light_color = Color(0.75, 0.82, 1.0)
 	key.light_energy = 1.2
@@ -302,6 +326,46 @@ func _make_rocket() -> Node3D:
 	key.position = Vector3(6.0, 9.0, -4.0)
 	n.add_child(key)
 	return n
+
+## The side thrusters: cold-gas puffs at the nose and the tail on all four sides. A jet pushes the ship
+## the other way, so the ones on its left fire when it slides right.
+func _build_rcs(n: Node3D) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.albedo_color = Color(0.85, 0.92, 1.0, 0.0)
+	mat.no_depth_test = false
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1)); g.set_color(1, Color(1, 1, 1, 0))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g; gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5); gt.fill_to = Vector2(0.5, 0.0)
+	gt.width = 64; gt.height = 64
+	mat.albedo_texture = gt
+	for z in [-ROCKET_HALF + 2.5, ROCKET_HALF - 2.0]:
+		for d in [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, -1, 0)]:
+			var q := MeshInstance3D.new()
+			var qm := QuadMesh.new()
+			qm.size = Vector2(2.4, 2.4)
+			q.mesh = qm
+			q.material_override = mat.duplicate()
+			q.position = Vector3(0, 0, z) - d * 2.6 # on the side away from where it pushes
+			q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			n.add_child(q)
+			rcs.append([q, d])
+
+func _rcs(dt: float) -> void:
+	var lat := Vector2(r_acc.x, r_acc.y)
+	for j in rcs:
+		var d: Vector3 = j[1]
+		var want := clampf(Vector2(d.x, d.y).dot(lat) / RCS_A, 0.0, 1.0) if rocket.visible else 0.0
+		var mt: StandardMaterial3D = (j[0] as MeshInstance3D).material_override
+		var a := lerpf(mt.albedo_color.a, want * randf_range(0.6, 1.0), 1.0 - exp(-18.0 * dt))
+		mt.albedo_color.a = a
+		(j[0] as Node3D).scale = Vector3.ONE * (0.5 + a)
+		(j[0] as Node3D).position = Vector3(0, 0, (j[0] as Node3D).position.z) - d * (2.6 + a * 1.2)
 
 ## The eight seats, in the rocket's own frame (nose toward -z, up +y): four rows of two inside the core,
 ## where his model is widest (about 1.85 m round the axis there; the cabin is 1.55 m round, so all of
@@ -898,10 +962,12 @@ func step(dt: float) -> void:
 	rocket.visible = st == 2 and not lifting() and st != 4
 	kship.visible = k_on and st == 2
 	rocket.global_position = rocket_world()
-	_orient(rocket, r_vel, dt, 1.0)
+	_motion(dt)
+	_orient(rocket, r_vel, dt, 1.0, r_acc, r_wob)
 	kship.global_position = kship_world()
-	_orient(kship, k_vel, dt, 1.4)
+	_orient(kship, k_vel, dt, 1.4, k_acc, k_wob)
 	_flames(dt)
+	_rcs(dt)
 	_place_cabin()
 	if nav_vp:
 		var live: bool = cabin.visible and me_mode() == "fly"
@@ -991,7 +1057,11 @@ func _pad_rocket(dt: float) -> void:
 	var base := NightWorld.MOON_ROCKET + Vector3(0, 0.5, 0)
 	if st >= 2:
 		var h := r_loc.z if st == 2 else 5000.0 # it climbs as fast as the pilot pushes it
-		w.rocket.position = base + Vector3(0, h, 0)
+		# the pitch-over: straight up off the pad, then it leans into its flight path (toward -z, the way
+		# the flight runs) the way a real launch turns over, drifting downrange as it goes
+		var turn := smoothstep(70.0, LIFT_Z + 400.0, h) * 0.62
+		w.rocket.rotation.x = -turn
+		w.rocket.position = base + Vector3(0, h - h * (1.0 - cos(turn)) * 0.5, -h * sin(turn) * 0.55)
 		w.rocket.visible = h < 3000.0
 		if not w.rocket.has_meta("fire") and st == 2:
 			w.rocket.set_meta("fire", true)
@@ -1028,21 +1098,49 @@ func _pad_kship(_dt: float) -> void:
 		w.kship_node.visible = true
 
 ## Nose down the line, banked into the turn, tipped up or down with the climb.
-func _orient(n: Node3D, v: Vector3, dt: float, bank: float) -> void:
-	var roll := clampf(-v.x / 34.0, -1.0, 1.0) * 0.55 * bank
-	var pit := clampf(v.y / 34.0, -1.0, 1.0) * 0.22
-	var yw := clampf(-v.x / maxf(v.z, 60.0), -0.3, 0.3)
+func _orient(n: Node3D, v: Vector3, dt: float, bank: float, acc := Vector3.ZERO, wob := 0.0) -> void:
+	# the nose follows where it is really going (the drift included), it banks into the side push
+	# like a craft leaning on its thrusters, and a strike leaves it shaking
+	var fwd := maxf(v.z, 60.0)
+	var pit := clampf(atan(v.y / fwd), -0.35, 0.35)
+	var yw := clampf(atan(-v.x / fwd), -0.4, 0.4)
+	var roll := clampf(-acc.x / 34.0, -1.0, 1.0) * 0.5 * bank + clampf(-v.x / 46.0, -1.0, 1.0) * 0.18 * bank
+	var tt := Time.get_ticks_msec() / 1000.0
+	roll += wob * 0.35 * sin(tt * 9.0)
+	yw += wob * 0.08 * sin(tt * 6.3 + 1.0)
+	pit += wob * 0.06 * sin(tt * 7.7 + 2.0)
 	var want := Basis.from_euler(Vector3(pit, yw, roll))
 	n.basis = n.basis.slerp(want, 1.0 - exp(-6.0 * dt)).orthonormalized()
+
+## How each ship is being pushed, from how it moves (on every phone the same, whoever flies it): the
+## flames, the side thrusters and the G the crew feel follow it.
+func _motion(dt: float) -> void:
+	if dt <= 0.0: return
+	var ra := (r_vel - r_prev) / dt
+	var ka := (k_vel - k_prev) / dt
+	r_prev = r_vel; k_prev = k_vel
+	if ra.length() > 400.0: ra = Vector3.ZERO # a jump (the launch handing over, a snap): not a push
+	if ka.length() > 400.0: ka = Vector3.ZERO
+	r_acc = r_acc.lerp(ra, 1.0 - exp(-6.0 * dt))
+	k_acc = k_acc.lerp(ka, 1.0 - exp(-6.0 * dt))
+	r_wob = maxf(r_wob - WOBBLE_DECAY * dt * maxf(r_wob, 0.3), 0.0)
+	k_wob = maxf(k_wob - WOBBLE_DECAY * dt * maxf(k_wob, 0.3), 0.0)
+	var felt := Vector3(r_acc.x, r_acc.y, r_acc.z).length() / G0
+	if lifting(): felt = 1.0 + ign_v(clk) / maxf(IGNITE - HOLD_DOWN, 1.0) / G0
+	gee = lerpf(gee, felt, 1.0 - exp(-3.0 * dt))
 
 func _flames(_dt: float) -> void:
 	var f := _fl()
 	var boost := bool(f.b) and float(f.e) > 0.0
+	# the flames follow the thrust: long and bright while it gathers speed, a low idle burn while it
+	# holds it, out when it coasts on an empty tank
+	var thr := clampf(r_acc.z / R_ACC, 0.0, 1.8)
+	var idle := 0.0 if (is_pilot() and fuel <= 0.0) else 0.38
 	var pw := 0.0
-	if int(f.st) == 2: pw = (1.9 if boost else 1.0) * (0.55 if float(f.dm) > 0.0 else 1.0)
+	if int(f.st) == 2: pw = maxf(thr, idle) * (1.3 if boost else 1.0) * (0.55 if float(f.dm) > 0.0 else 1.0)
 	for fl in flames_r:
 		var b: Array = fl.get_meta("base")
-		var l := float(b[2]) * (1.7 if boost else 1.0) * (0.6 if float(f.dm) > 0.0 else 1.0) * randf_range(0.92, 1.08)
+		var l := float(b[2]) * (0.45 + 0.6 * minf(pw, 1.6)) * (1.25 if boost else 1.0) * randf_range(0.92, 1.08)
 		fl.scale = Vector3(1.0, l / float(b[2]), 1.0)
 		fl.position = (b[0] as Vector3) + Vector3(0, 0, l / 2.0)
 		(fl.mesh.material as ShaderMaterial).set_shader_parameter("power", pw)
@@ -1232,9 +1330,38 @@ func _fly(dt: float, stick: Vector2, is_rocket: bool) -> void:
 		acc = K_ACC if top > vel.z else 60.0
 		side = 38.0; side_a = 42.0 # heavier: she cannot jink like the rocket
 	if m.rules.over: stick = Vector2.ZERO
-	vel.z = move_toward(vel.z, top, acc * dt)
-	vel.x = move_toward(vel.x, stick.x * side, side_a * dt)
-	vel.y = move_toward(vel.y, -stick.y * side * 0.8, side_a * dt)
+	# forward: the engines come up to thrust (and die back) over a moment, and a lighter rocket — less
+	# fuel in it — is pushed harder; above the speed asked for, the retro-thrusters take it off slowly;
+	# with the tank empty nothing changes it: it coasts
+	var want_up := top > vel.z + 0.5
+	var sp := r_spool if is_rocket else k_spool
+	sp = move_toward(sp, 1.0 if want_up else 0.0, dt / (SPOOL_UP if want_up else SPOOL_DOWN))
+	var mass_k := 1.0 + MASS_GAIN * (1.0 - fuel / 100.0) if is_rocket else 1.0
+	if is_rocket and fuel <= 0.0: sp = 0.0
+	if want_up: vel.z = minf(vel.z + acc * sp * mass_k * dt, top)
+	elif vel.z > top + 0.5 and not (is_rocket and fuel <= 0.0):
+		vel.z = maxf(vel.z - acc * dt, top)
+		if is_rocket: fuel = maxf(fuel - FUEL_RETRO * dt, 0.0)
+	if is_rocket and fuel > 0.0:
+		var boosting2 := bool(f.b) and float(f.e) > 0.0 and throttle > 0.05
+		fuel = maxf(fuel - (FUEL_BURN * sp * maxf(throttle, 0.25) + (FUEL_BOOST if boosting2 else 0.0)) * dt, 0.0)
+	if is_rocket: r_spool = sp
+	else: k_spool = sp
+	# sideways: the stick fires the side thrusters, and the ship keeps whatever drift it has; the
+	# stability assist brakes the drift where the stick is not pushing (so a let-go stick settles it)
+	var push := Vector2(stick.x, -stick.y * 0.8)
+	var lat := Vector2(vel.x, vel.y)
+	var a_side := (RCS_A if is_rocket else side_a) # her ship is heavier: slower to throw about
+	var dv := push * a_side * dt
+	for ax in 2:
+		var pv: float = push[ax]
+		var v0: float = lat[ax]
+		if absf(pv) < 0.15 or signf(pv) != signf(v0): # not pushing this way: the assist brakes the drift
+			var brake := RCS_DAMP * (0.6 if not is_rocket else 1.0) * dt
+			dv[ax] += -signf(v0) * minf(absf(v0), brake)
+	lat += dv
+	lat = lat.limit_length(SIDE_MAX if is_rocket else side)
+	vel.x = lat.x; vel.y = lat.y
 	loc += vel * dt
 	# the edges of the line: soft walls
 	if absf(loc.x) > TUBE_X:
@@ -1327,7 +1454,8 @@ func _camera(dt: float) -> void:
 	var back := 32.0 if t == rocket else 22.0
 	var up := 10.0 if t == rocket else 6.0
 	var b := Basis.from_euler(Vector3(look.y, look.x, 0.0))
-	var off := b * Vector3(-v.x * 0.12 + (7.0 if t == rocket else 0.0), up, back + spd * 0.012)
+	var push_g := clampf((r_acc.z if t == rocket else k_acc.z) / G0, -1.0, 4.0) # the camera lags behind under thrust
+	var off := b * Vector3(-v.x * 0.12 + (7.0 if t == rocket else 0.0), up, back + spd * 0.012 + push_g * 2.2)
 	var want := t.global_position + off
 	cam.global_position = cam.global_position.lerp(want, 1.0 - exp(-10.0 * dt)) if cam.global_position.distance_to(want) < 80.0 else want
 	var look_at := t.global_position + b * Vector3(v.x * 0.15, 3.0 if t == rocket else 1.5, -55.0)
@@ -1622,6 +1750,7 @@ func on_event(e: Dictionary) -> void:
 	match str(e.get("k", "")):
 		"launch":
 			r_loc = Vector3.ZERO; r_vel = Vector3.ZERO; throttle = 0.0
+			fuel = 100.0; r_spool = 0.0; r_wob = 0.0; r_prev = Vector3.ZERO
 			sent_land = false; sent_ram = false; sent_kland = false; handed = false
 			_launch_sound()
 			if m.body.position.distance_to(NightWorld.MOON_ROCKET) < 200.0 or me_mode() != "": shake(0.6)
@@ -1651,6 +1780,8 @@ func on_event(e: Dictionary) -> void:
 			var tw := fl.create_tween()
 			tw.tween_property(fl, "light_energy", 0.0, 0.6)
 			tw.tween_callback(fl.queue_free)
+			if on_k: k_wob = 1.0 # every phone sees the struck ship shake
+			else: r_wob = 1.0
 			var mine: bool = (on_k and m.my_role == "killer") or (not on_k and m.rules.in_rocket(m.my_name))
 			if mine or shown:
 				if m.has_method("_sfx"):
@@ -1664,8 +1795,21 @@ func on_event(e: Dictionary) -> void:
 				NFHaptics.pulse("impact")
 				get_tree().create_timer(0.18).timeout.connect(func() -> void: NFHaptics.pulse("hit"))
 				get_tree().create_timer(0.4).timeout.connect(func() -> void: NFHaptics.pulse("hit"))
-				if not on_k: r_vel.z *= 0.6 # the blow knocks the speed out of it
-				else: k_vel.z *= 0.6
+				# the blow: a bigger rock takes more of the speed, throws the ship off its line
+				# away from where it hit, and sets it wobbling
+				var loss := clampf(0.18 + r / 50.0, 0.2, 0.5)
+				var ship := k_loc if on_k else r_loc
+				var away := Vector2(ship.x - (p - FLY_O).x, ship.y - (p - FLY_O).y)
+				if away.length() < 0.5: away = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
+				var kick := away.normalized() * clampf(10.0 + r * 1.2, 12.0, 32.0)
+				if not on_k:
+					r_vel.z *= 1.0 - loss
+					r_vel.x += kick.x; r_vel.y += kick.y
+					r_wob = 1.0
+				else:
+					k_vel.z *= 1.0 - loss
+					k_vel.x += kick.x; k_vel.y += kick.y
+					k_wob = 1.0
 		"kship":
 			k_t = 0.0
 			k_loc = Vector3(0, 0, -60.0)
@@ -1755,6 +1899,20 @@ func draw_hud(ui: CanvasItem, vs: Vector2) -> void:
 		var bar := Rect2(sp + Vector2(0, 26), Vector2(170, 10))
 		ui.draw_rect(bar, Color(1, 1, 1, 0.15))
 		ui.draw_rect(Rect2(bar.position, Vector2(bar.size.x * e, bar.size.y)), Color(0.35, 0.75, 1.0) if not bool(f.b) else Color(0.6, 0.9, 1.0))
+	if not me_k and m.rules.in_rocket(m.my_name): # what the crew feel, and (the pilot) the tank
+		var gp := Vector2(vs.x / 2.0 + 70.0, vs.y - 96.0)
+		_panel(ui, Rect2(gp - Vector2(10, 40), Vector2(170, 84)))
+		var gcol := Color(1, 1, 1) if gee < 2.5 else Color(1.0, 0.6, 0.3)
+		_txt(ui, font, gp + Vector2(75, -10), "%.1f G" % gee, 30, gcol, 160.0)
+		if is_pilot():
+			var low := fuel < 15.0
+			var fcol := Color(0.45, 1.0, 0.55) if fuel > 35.0 else (Color(1.0, 0.8, 0.3) if not low else Color(1.0, 0.3 + 0.2 * sin(Time.get_ticks_msec() / 120.0), 0.2))
+			var fb := Rect2(gp + Vector2(0, 26), Vector2(150, 10))
+			ui.draw_rect(fb, Color(1, 1, 1, 0.15))
+			ui.draw_rect(Rect2(fb.position, Vector2(fb.size.x * fuel / 100.0, fb.size.y)), fcol)
+			_txt(ui, font, gp + Vector2(75, 14), ("FUEL %d%%" % roundi(fuel)) if fuel > 0.0 else "OUT OF FUEL — COASTING", 13, fcol, 160.0)
+		else:
+			_txt(ui, font, gp + Vector2(75, 14), "acceleration", 13, Color(0.75, 0.85, 0.95), 160.0)
 	var dmg := float(f.kd) if me_k else float(f.dm)
 	if dmg > 0.0:
 		_txt(ui, font, c + Vector2(0, 214), "ENGINE DAMAGED", 24, Color(1.0, 0.35 + 0.25 * sin(Time.get_ticks_msec() / 90.0), 0.2))

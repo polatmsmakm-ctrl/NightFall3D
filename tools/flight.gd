@@ -79,8 +79,18 @@ func _ready() -> void:
 	var v0: float = m.flight.r_vel.z
 	check(absf(v0 - NFFlight.CRUISE) < 15.0 or float(m.rules.fl.dm) > 0.0, "full throttle: cruising at %d m/s" % roundi(v0))
 	m.flight.throttle = 0.5
-	for i in 400: await tree.physics_frame
+	for i in 760: await tree.physics_frame # the retro-thrusters shed it at 12 m/s² (the main engines gain it faster)
 	check(absf(m.flight.r_vel.z - NFFlight.CRUISE * 0.5) < 10.0 or float(m.rules.fl.dm) > 0.0, "half throttle: %d m/s" % roundi(m.flight.r_vel.z))
+	check(m.flight.fuel < 100.0 and m.flight.fuel > 20.0, "the tank burns down (%.0f%%)" % m.flight.fuel)
+	var sx: float = m.flight.r_vel.x
+	m.stick_vec = Vector2(1, 0)
+	for i in 30: await tree.physics_frame
+	var pushed: float = m.flight.r_vel.x
+	m.stick_vec = Vector2.ZERO
+	for i in 6: await tree.physics_frame
+	check(pushed > sx + 8.0 and m.flight.r_vel.x > 3.0, "the side thrusters push it and it keeps drifting (%.1f -> %.1f m/s)" % [pushed, m.flight.r_vel.x])
+	for i in 150: await tree.physics_frame
+	check(absf(m.flight.r_vel.x) < 1.0, "the stability assist settles the drift (%.1f m/s)" % m.flight.r_vel.x)
 	m.flight.throttle = 1.0
 	# the cabin: eight seats inside the hull, me in the first
 	var seats: Array = m.flight.seats
