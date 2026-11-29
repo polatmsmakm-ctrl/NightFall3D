@@ -26,9 +26,11 @@ static func of(r: CharacterRig) -> Node:
 
 ## A bone's finished world transform, or the plain pose until the first update.
 static func xf(r: CharacterRig, bone: String) -> Transform3D:
+	if r == null or r.skeleton == null: return r.global_transform if r else Transform3D.IDENTITY # no model loaded
 	var p = of(r)
 	if p != null and p.at.has(bone): return p.at[bone]
 	var b := r.skeleton.find_bone(bone)
+	if b < 0: return r.skeleton.global_transform
 	return r.skeleton.global_transform * r.skeleton.get_bone_global_pose(b)
 
 func _process_modification() -> void:

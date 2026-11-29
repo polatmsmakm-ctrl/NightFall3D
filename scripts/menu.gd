@@ -14,7 +14,7 @@ const CHARS := {"killer": "The Killer", "survivor1": "The Survivor", "survivor2"
 const SECRET := "survivor4" # hidden: only on phones Net.has_secret() is true for
 const ERRORS := {"no_room": "No room with that code", "room_full": "The room is full", "in_game": "The game in this room has started",
 	"killer_taken": "There's already a killer in the room", "offline": "Your friend is offline", "invite_later": "Your friend is offline — the invite reaches them when they come on (up to 20 minutes)", "bad_name": "Names must be 2 to 16 characters with no spaces",
-	"name_taken": "That name is in use right now, pick another"}
+	"name_taken": "That name is in use right now, pick another", "no_killer": "Nobody is the killer — someone tap Play killer first"}
 
 var page := ""
 var box: VBoxContainer

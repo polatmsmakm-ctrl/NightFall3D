@@ -46,6 +46,7 @@ func _ready() -> void:
 	var faded := 0
 	var lights := 0
 	for l in w.find_children("*", "OmniLight3D", true, false):
+		if not (l as Node3D).is_visible_in_tree(): continue # hidden (the rescue helicopter's, until it comes): costs nothing
 		lights += 1
 		if (l as OmniLight3D).distance_fade_enabled and (l as OmniLight3D).distance_fade_begin <= 32.0: faded += 1
 	check(lights > 0 and faded == lights, "every lamp fades out at 32 m (%d of %d)" % [faded, lights])

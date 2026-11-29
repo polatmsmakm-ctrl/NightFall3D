@@ -93,6 +93,25 @@ function where(c) { return c.room ? (c.room.state === 'game' ? 'game' : 'room') 
 const pending = new Map(); // lowercase name -> [{from, code, at}]: invites to a friend who was offline
 const INVITE_KEEP = 20 * 60 * 1000;
 const STALE_MS = 6000; // a connection silent this long can be replaced by its owner's new one
+// A phone that drops out in the middle of a round (Wi-Fi to 4G, the app sent to the background for a
+// moment) keeps its place this long: the round does not lose it, and when it says hello again it
+// takes the same place back (`adopt`). Before, every hiccup threw the player out of the round, and a
+// killer's hiccup handed the survivors the win.
+const GRACE_MS = Number(process.env.GRACE_MS) || 45000;
+const held = new Map(); // lowercase name -> the dropped connection still holding its place in a round
+function adopt(c, old) {
+  const r = old.room;
+  old.room = null; // its close event (if it has not fired yet) must not take the place away
+  if (old.graceTimer) { clearTimeout(old.graceTimer); old.graceTimer = null; }
+  if (held.get(key(old.name)) === old) held.delete(key(old.name));
+  if (!r || rooms.get(r.code) !== r) return false;
+  const i = r.members.indexOf(old);
+  if (i < 0) return false;
+  c.room = r; c.role = old.role; c.char = old.char; c.perk = old.perk;
+  r.members[i] = c;
+  send(c, roomView(r));
+  return true;
+}
 
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -173,6 +192,7 @@ const handlers = {
     // the username belongs to the phone that took it first: another phone gets «name owned»
     if (acc && acc.token && tok && acc.token !== tok) return send(c, { t: 'error', code: 'name_owned' });
     const old = users.get(key(name));
+    let back = null; // my own place in a room, kept while I was away
     if (old) {
       // the same phone coming back after its connection dropped (Wi-Fi to 4G, the app in the
       // background): the server may not have noticed the old socket is dead yet. Same address, or
@@ -181,8 +201,9 @@ const handlers = {
       const stale = old.ws.readyState !== 1 || Date.now() - old.last > STALE_MS || (old.ip && old.ip === c.ip);
       if (!stale) return send(c, { t: 'error', code: 'name_taken' });
       users.delete(key(name));
+      back = old;
       try { old.ws.terminate(); } catch (e) { /* already gone */ }
-    }
+    } else if (held.has(key(name))) back = held.get(key(name));
     c.name = name;
     users.set(key(name), c);
     const a = account(name);
@@ -205,7 +226,10 @@ const handlers = {
     if (m.stats && typeof m.stats === 'object') { stats.set(key(name), cleanStats(name, m.stats, stats.get(key(name)))); statsDirty = true; }
     sendPresence(c);
     sendSocial(c);
-    send(c, { t: 'welcome', name, maps: MAPS, ver: 6 });
+    send(c, { t: 'welcome', name, maps: MAPS, ver: 7 });
+    // back after a dropped connection: the same place in the same room, the round still going
+    const resumed = back ? adopt(c, back) : false;
+    if (!resumed && typeof m.room === 'string' && m.room) send(c, { t: 'room', code: '' }); // the phone thought it was in one: it is not any more
     notifyWatchers(name, true);
     // invites that came while I was away, if their room is still open
     const waiting = pending.get(key(name)) || [];
@@ -335,6 +359,10 @@ const handlers = {
   start(c) {
     const r = c.room;
     if (!r || r.host !== c.name || r.state !== 'lobby') return;
+    for (const m of [...r.members]) if (m.ws.readyState !== 1) leaveRoom(m); // a phone still away does not start a round
+    if (c.room !== r) return;
+    // the killer left the lobby: a round with nobody hunting is no round
+    if (r.members.length > 1 && !r.members.some((m) => m.role === 'killer')) return send(c, { t: 'error', code: 'no_killer' });
     r.state = 'game';
     r.seed = Math.floor(Math.random() * 1e9);
     const players = r.members.map((m, i) => ({ name: m.name, role: m.role, char: m.char, perk: m.role === 'survivor' ? (m.perk || '') : '', slot: i }));
@@ -427,6 +455,23 @@ wss.on('connection', (ws, req) => {
     if (h) { try { h(c, m); } catch (e) { console.error('handler', m.t, e && e.stack); } }
   });
   ws.on('close', () => {
+    const r = c.room;
+    if (c.name && r && r.state === 'game' && users.get(key(c.name)) === c) {
+      // gone in the middle of a round: hold the place for a while instead of leaving at once
+      users.delete(key(c.name));
+      held.set(key(c.name), c);
+      c.graceTimer = setTimeout(() => {
+        c.graceTimer = null;
+        if (held.get(key(c.name)) === c) held.delete(key(c.name));
+        if (c.room) leaveRoom(c); // never came back (adopt clears this timer)
+        if (!users.has(key(c.name))) {
+          const k = key(c.name);
+          if (stats.has(k)) { stats.get(k).seen = Date.now(); statsDirty = true; }
+          notifyWatchers(c.name, false);
+        }
+      }, GRACE_MS);
+      return;
+    }
     leaveRoom(c);
     if (c.name && users.get(key(c.name)) === c) {
       users.delete(key(c.name));

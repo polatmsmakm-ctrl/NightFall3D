@@ -44,17 +44,17 @@ func _ready() -> void:
 		if cm == null: cm = (mi as MeshInstance3D).get_active_material(0) as StandardMaterial3D
 	ci.free()
 	check(cm != null and cm.albedo_texture != null and cm.albedo_texture.get_width() == 4096, "the parked car's colour map is 4096 (%d)" % (cm.albedo_texture.get_width() if cm and cm.albedo_texture else 0))
-	check(cm != null and cm.albedo_texture.get_image().get_format() == Image.FORMAT_BPTC_RGBA, "at high quality")
+	check(cm != null and cm.albedo_texture.get_image().get_format() in [Image.FORMAT_BPTC_RGBA, Image.FORMAT_ASTC_4x4], "at high quality (%s)" % (cm.albedo_texture.get_image().get_format() if cm else -1))
 	# ---------- event feed ----------
 	m.feed.clear()
 	m.rules.s["D"].hp = "down"
 	m.rules.s["D"].t = Rules.BLEED_TIME # (left at 0 it bleeds out on the next tick)
 	await frames(3)
-	check(m.feed.size() >= 1 and str(m.feed[0].t).contains("طاح"), "the feed: D went down (%s)" % (m.feed[0].t if m.feed.size() else "-"))
+	check(m.feed.size() >= 1 and str(m.feed[0].t).contains("is down"), "the feed: D went down (%s)" % (m.feed[0].t if m.feed.size() else "-"))
 	m._on_event({"k": "hooked", "n": "D", "s": "hooked"})
 	m._on_event({"k": "rescued", "n": "D", "by": "P", "hands": 1})
 	await frames(2)
-	check(m.feed.size() >= 3 and str(m.feed[0].t).contains("Rescue"), "the feed: hooked, then P saved D (%s)" % (m.feed[0].t if m.feed.size() else "-"))
+	check(m.feed.size() >= 3 and str(m.feed[0].t).contains("saved"), "the feed: hooked, then P saved D (%s)" % (m.feed[0].t if m.feed.size() else "-"))
 	m.rules.s["D"].hp = "ok"
 	for g in m.rules.gens: g.done = true
 	m.rules.powered = true
@@ -63,7 +63,7 @@ func _ready() -> void:
 	for f in m.feed: texts.append(str(f.t))
 	print("   feed now: ", texts)
 	check(texts.any(func(t: String) -> bool: return t.contains("Generator")), "the feed: a generator done")
-	check(texts.any(func(t: String) -> bool: return t.contains("البوابات")), "the feed: the gates are open")
+	check(texts.any(func(t: String) -> bool: return t.contains("gates")), "the feed: the gates are open")
 	check(m.feed.size() <= 5, "never more than five lines")
 	for i in 1000: # 6 s
 		await tree.process_frame

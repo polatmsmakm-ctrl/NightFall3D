@@ -2678,6 +2678,21 @@ func _build_objectives() -> void:
 			models_used += 1
 			var gmat := prop_glow(gn, Color(1.0, 0.15, 0.1), 2.0, true) # the EXIT sign and the beacons: red, then green
 			if gmat: sign_mat = gmat
+			for k in 2: # the two leaves ride the sliding door bodies, so they slide open with them
+				# (moved by hand: the gate is not in the scene yet, so there is no global transform;
+				# the Moon's crystal gateway has no leaves, only the portal)
+				var leaf := gn.find_child("leaf_l" if k == 0 else "leaf_r", true, false) as Node3D
+				if leaf == null or k >= doors.size(): continue
+				var t := leaf.transform
+				var up := leaf.get_parent() as Node3D
+				while up != null and up != gn:
+					t = up.transform * t
+					up = up.get_parent() as Node3D
+				t = (doors[k] as Node3D).transform.affine_inverse() * gn.transform * t
+				leaf.owner = null # it leaves the gate scene for the door body
+				leaf.get_parent().remove_child(leaf)
+				(doors[k] as Node3D).add_child(leaf)
+				leaf.transform = t
 			if map_id == "moon": _build_portal(body, gy, open_w)
 		if gy > bottom + 0.1: # wall the opening off underneath a raised gate
 			_box(body, Vector3(open_w, gy - bottom, 1.4), Vector3(0, (gy + bottom) / 2.0, 0), _mat.concrete)

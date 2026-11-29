@@ -1020,6 +1020,10 @@ func _on_net(m: Dictionary) -> void:
 		"room":
 			if not offline and (str(m.get("code", "")) == "" or str(m.get("state", "")) == "lobby"):
 				_to_menu()
+		"net_lost": # the connection dropped: the round plays on while the phone gets back in (Net.held)
+			_flash("Connection lost — reconnecting…")
+		"net_back":
+			_flash("Back online")
 
 ## Show a quick message on screen; `pos` is where the sender was when they sent it.
 func _add_sig(from: String, k: int, pos: Vector3) -> void:
@@ -2375,6 +2379,12 @@ func _draw_ui() -> void:
 		ui.draw_rect(Rect2(Vector2.ZERO, s), Color(0.5, 0.0, 0.0, 0.18))
 		_text(Vector2(mid.x, s.y - fbar * 0.38), "The last one is down — %s" % fin_who, 34, Color(1, 0.35, 0.3))
 		return
+	if not offline and Net.held > 0.0: # reconnecting after a dropped connection
+		var rw := 360.0
+		var rr := Rect2(mid.x - rw / 2.0, s.y * 0.2, rw, 44)
+		ui.draw_rect(rr, Color(0, 0, 0, 0.7))
+		ui.draw_rect(rr, Color(0.9, 0.6, 0.15, 0.9), false, 2.0)
+		_text(rr.get_center() + Vector2(0, 8), "Reconnecting… %d" % ceili(Net.held), 24, Color(1, 0.8, 0.4))
 	if sniping and scope > 0: NFSniper.draw_scope(ui, s, NFSniper.ZOOMS[scope], snipe_kick)
 	elif sniping: # lying with the rifle, no scope: a plain point where the shot goes
 		ui.draw_circle(mid, 2.5, Color(1.0, 0.2, 0.15, 0.9))

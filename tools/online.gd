@@ -106,6 +106,22 @@ func _as_killer(m, d) -> void:
 	check(m.rules.hp("Bot") == "hooked", "hooked (%s)" % m.rules.hp("Bot"))
 	m._press("power", 5); await frames(20)
 	check(m.rules.power_cd > 0.0, "the power went through the server (cd %.1f)" % m.rules.power_cd)
+	# the connection drops in the middle of the round (Wi-Fi to 4G): the round goes on and the phone
+	# gets its own place back (Net.held, GRACE_MS on the server)
+	var scene_id: int = m.get_instance_id()
+	Net._ws.close()
+	await frames(20)
+	check(Net.held > 0.0 and m.started, "connection dropped: still in the round, reconnecting (%.1f s)" % Net.held)
+	for i in 600:
+		await tree.process_frame
+		if Net.held <= 0.0 and Net.state == "online": break
+	check(Net.state == "online" and Net.in_room() and is_instance_valid(m) and m.get_instance_id() == scene_id and m.started,
+		"back in the same round (state %s, room %s)" % [Net.state, str(Net.room.get("code", ""))])
+	var ck: float = m.rules.clock
+	var bot_at: Vector3 = d.pos
+	await frames(90)
+	check(m.rules.clock > ck + 0.5, "the server's round reaches me again (clock %.1f -> %.1f)" % [ck, m.rules.clock])
+	check(m.remotes.has("Bot") and m.rules.hp("Bot") == "hooked", "the bot is still in it (%s)" % m.rules.hp("Bot"))
 
 func _as_survivor(m, d) -> void:
 	var w = m.world

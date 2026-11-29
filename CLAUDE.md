@@ -1735,3 +1735,22 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
   killer's phone (or the computer killer) sends `kland` when her ship gets there first (`rlost` with
   why `beaten`; the server checks her position like `rland`). Either way the race is settled at once:
   `_strand()` / `strand()` gives anyone still on the Moon to the meteor, so the round ends with no wait.
+
+## The review pass (29 Nov: "check the game for problems")
+- **A dropped connection no longer throws you out of the round.** Before, any hiccup (Wi-Fi to 4G, the
+  app in the background for a moment) took the player out of the round at once on the server, and the
+  killer's hiccup handed the survivors the win. Now the server holds the place for `GRACE_MS` 45 s
+  (`held`, `adopt` in `server.js`); the phone keeps the room and the round plays on (`Net.held`, 40 s,
+  «Reconnecting… N» on the HUD), says hello with `room` and gets its own place back (`welcome` ver 7,
+  then the room list). Too late: the server answers `{t:"room", code:""}` and the phone goes to the menu.
+  `Net` marks `room.state = "game"` on `started` (the server sends no room list then). A phone still
+  away is left out when the host starts the next round. **Render deploy.** `node server/test.js` and
+  `tools/online.tscn` (forest: the socket is closed mid-round and the round carries on) cover it.
+- **No round with nobody playing the killer**: `start` answers `no_killer` (the killer left the lobby).
+- **The gate leaves slide again**: the Moon commit had dropped the code that moves `leaf_l` / `leaf_r`
+  onto the sliding door bodies, so on every map the gate model stayed shut while its collision opened.
+- The kiss and the pose probe no longer throw every frame when a character's model failed to load.
+- Tests brought up to the English interface (`hud`, `city`); `weak` skips hidden lights.
+- Local runs: the committed `.import` files of the big baked maps carry no `path=` lines, so a fresh
+  checkout needs `godot --headless --import` (about 45 min here with `compress/high_quality=false` set
+  locally on those files; never commit that change). `extreme`'s bot chase ("0 hits") is flaky.

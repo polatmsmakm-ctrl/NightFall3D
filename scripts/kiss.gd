@@ -86,6 +86,7 @@ func stop(n: String) -> void:
 			now.erase(k)
 
 func _mod(r: CharacterRig):
+	if r == null or r.skeleton == null: return null # its model did not load: no lean, no error every frame
 	var id := r.get_instance_id()
 	if mods.has(id) and is_instance_valid(mods[id]): return mods[id]
 	var m = KissMod.new()
@@ -163,6 +164,7 @@ func _pose(x: Dictionary, ra: CharacterRig, rb: CharacterRig, na: Node3D, nb: No
 		var r: CharacterRig = pair[0]
 		var f: Vector3 = pair[1]
 		var m = _mod(r)
+		if m == null: continue
 		m.amt = lean
 		m.fwd = f
 		m.left = Vector3(f.z, 0.0, -f.x) # the character's own left, facing f

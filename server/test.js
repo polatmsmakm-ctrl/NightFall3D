@@ -12,7 +12,7 @@ const ok = (cond, what, extra = '') => {
   if (!cond) failures++;
 };
 
-function client(name, token) {
+function client(name, token, extra) {
   const ws = new WebSocket(URL);
   const c = { ws, name, seen: [], room: null, token: token || require('crypto').randomBytes(16).toString('hex') };
   ws.on('message', (d) => {
@@ -21,7 +21,7 @@ function client(name, token) {
     if (m.t === 'room') c.room = m;
   });
   c.send = (o) => ws.send(JSON.stringify(o));
-  c.ready = new Promise((res) => ws.on('open', () => { c.send({ t: 'hello', name, friends: [], token: c.token }); res(); }));
+  c.ready = new Promise((res) => ws.on('open', () => { c.send({ t: 'hello', name, friends: [], token: c.token, ...(extra || {}) }); res(); }));
   c.last = (t) => [...c.seen].reverse().find((m) => m.t === t);
   c.count = (t) => c.seen.filter((m) => m.t === t).length;
   return c;
@@ -29,7 +29,8 @@ function client(name, token) {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
-  const srv = spawn(process.execPath, [`${__dirname}/server.js`], { env: { ...process.env, PORT: String(PORT), STATS_FILE: '/tmp/nf_test_stats.json', ACCOUNTS_FILE: '/tmp/nf_test_accounts.json' }, stdio: 'ignore' });
+  for (const f of ['/tmp/nf_test_stats.json', '/tmp/nf_test_accounts.json']) { try { require('fs').unlinkSync(f); } catch (e) { /* none */ } }
+  const srv = spawn(process.execPath, [`${__dirname}/server.js`], { env: { ...process.env, PORT: String(PORT), STATS_FILE: '/tmp/nf_test_stats.json', ACCOUNTS_FILE: '/tmp/nf_test_accounts.json', GRACE_MS: '1500' }, stdio: 'ignore' });
   await wait(700);
   const host = client('Rashid');
   const mate = client('Badr');
@@ -253,7 +254,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // one bad message does not take the server down
   host.send({ t: 'layout', d: { g: null } }); host.send({ t: 'set', role: { x: 1 } }); host.send({ t: 'ev', d: { k: 'hit', n: {} } });
   await wait(200);
-  const after = client('Ali'); await after.ready; await wait(150);
+  const after = client('Hamad'); await after.ready; await wait(150);
   ok(after.count('welcome') === 1, 'the server is still up after malformed messages');
   after.ws.close();
 
@@ -282,6 +283,40 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // the server loses its disk (a Render deploy): the phones bring their friends back with them
   host.send({ t: 'freq', to: 'Badr' }); await wait(100); mate.send({ t: 'faccept', from: 'Rashid' }); await wait(150);
   ok(tokR === host.token, 'the owner keeps his token');
+
+  // --- the killer leaves the lobby: no round until someone plays the killer ---
+  const h1 = client('Talal'), h2 = client('Zaid99'); await Promise.all([h1.ready, h2.ready]); await wait(150);
+  h1.send({ t: 'create', map: 'forest' }); await wait(200);
+  h2.send({ t: 'join', code: h1.room.code }); await wait(150);
+  h1.send({ t: 'set', role: 'survivor' }); await wait(150);
+  h1.send({ t: 'start' }); await wait(150);
+  ok(h1.last('error') && h1.last('error').code === 'no_killer' && !h2.last('started'), 'no round starts with nobody playing the killer');
+  h2.send({ t: 'set', role: 'killer' }); await wait(150);
+  h1.send({ t: 'start' }); await wait(150);
+  ok(!!h2.last('started'), 'and it starts once someone does');
+  h1.ws.close(); h2.ws.close();
+
+  // --- a dropped connection in the middle of a round keeps its place ---
+  const ka = client('Mishari'), sa = client('Dana'), no = client('Fajer');
+  await Promise.all([ka.ready, sa.ready, no.ready]); await wait(150);
+  ka.send({ t: 'create', map: 'forest' }); await wait(250);
+  const rc = ka.room.code;
+  sa.send({ t: 'join', code: rc }); no.send({ t: 'join', code: rc }); await wait(150);
+  ka.send({ t: 'start' }); await wait(200);
+  ok(!!sa.last('started'), 'the round starts');
+  const leftBefore = ka.count('left');
+  sa.ws.terminate(); await wait(300);
+  ok(ka.count('left') === leftBefore, 'a phone that drops out is not taken out of the round at once');
+  const sa2 = client('Dana', sa.token, { room: rc }); await sa2.ready; await wait(250);
+  ok(sa2.room && sa2.room.code === rc && sa2.room.state === 'game', 'it says hello again and gets its place in the round back', JSON.stringify(sa2.room && sa2.room.state));
+  ka.send({ t: 'st', p: [1, 0, 2, 0], a: 'run' }); await wait(150);
+  ok(sa2.seen.some((m) => m.t === 'st' && m.n === 'Mishari'), 'and hears the round again');
+  ok(ka.room.players.length === 3 && ka.count('left') === leftBefore, 'nobody else saw it leave');
+  no.ws.terminate(); await wait(2200);
+  ok(ka.count('left') === leftBefore + 1, 'a phone that never comes back leaves when the wait is over');
+  const no2 = client('Fajer', no.token, { room: rc }); await no2.ready; await wait(250);
+  ok(no2.last('room') && no2.last('room').code === '', 'coming back too late: told the round is gone');
+  for (const c of [ka, sa2, no2]) c.ws.close();
 
   for (const c of [host, mate, third]) c.ws.close();
   srv.kill();

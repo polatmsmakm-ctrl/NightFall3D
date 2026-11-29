@@ -153,7 +153,7 @@ func _ready() -> void:
 	check(Gfx.low() and Gfx.view_dist() <= 80.0 and get_viewport().mesh_lod_threshold >= 3.0, "«منخفض»: shorter view, simpler models sooner")
 	Gfx.perf_hud = true
 	var txt: String = Gfx._perf_text(1.0 / 60.0)
-	check(txt.contains("رسم") and txt.contains("مثلثات") and txt.contains("MB"), "«مراقب الأداء» shows draw calls, triangles and memory")
+	check(txt.contains("draw") and txt.contains("tris") and txt.contains("MB"), "«مراقب الأداء» shows draw calls, triangles and memory")
 	Gfx.preset = 1; Gfx.perf_hud = false; Gfx.apply()
 	m.queue_free()
 	await frames(5)

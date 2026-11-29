@@ -47,6 +47,11 @@ var _hello := false
 var _had_name := "" # the name the server already accepted from this phone (a reconnect may meet its own old socket)
 var _taken_tries := 0
 var _retry := 0.0
+## Seconds left to get back into the round after the connection dropped in the middle of one
+## (Wi-Fi to 4G, the app in the background for a moment). The room is kept meanwhile and the round
+## plays on; the server holds my place for 45 s (`GRACE_MS` in server.js). 0 = not reconnecting.
+var held := 0.0
+const HOLD := 40.0
 var _ping := 0.0
 
 func _ready() -> void:
@@ -326,6 +331,13 @@ func char_of(n: String) -> String:
 	return ch
 
 func _process(dt: float) -> void:
+	if held > 0.0:
+		held -= dt
+		if held <= 0.0: # never got back in: the round is lost to me
+			held = 0.0
+			room = {}
+			changed.emit()
+			message.emit({"t": "room", "code": ""})
 	if _ws == null:
 		if username == "" or state == "name_taken": return
 		_retry -= dt
@@ -345,6 +357,7 @@ func _process(dt: float) -> void:
 				_hello = true
 				var h := {"t": "hello", "name": username, "friends": friends, "stats": my_stats(), "token": token, "out": req_out}
 				if display != "": h["display"] = display
+				if held > 0.0 and in_room(): h["room"] = str(room.code) # I was in a round: give me my place back
 				send(h)
 			while _ws.get_available_packet_count() > 0:
 				var m = JSON.parse_string(_ws.get_packet().get_string_from_utf8())
@@ -357,6 +370,20 @@ func _process(dt: float) -> void:
 			_ws = null
 			_retry = 4.0
 			var was_in_room := in_room()
+			if was_in_room and str(room.get("state", "")) == "game" and state == "online" and held <= 0.0:
+				# dropped in the middle of a round: keep the room and try again at once
+				held = HOLD
+				_retry = 0.5
+				online = {}
+				state = "off"
+				changed.emit()
+				message.emit({"t": "net_lost"})
+				return
+			if held > 0.0: # still trying to get back in
+				_retry = 2.0
+				if state != "name_taken": state = "off"
+				changed.emit()
+				return
 			room = {}; online = {}
 			if state != "name_taken": state = "off"
 			changed.emit()
@@ -415,11 +442,16 @@ func _handle(m: Dictionary) -> void:
 				if fstats.has(pk) and m.has("seen"): fstats[pk]["seen"] = m.seen
 		"room":
 			var was := str(room.get("code", ""))
+			if held > 0.0:
+				held = 0.0
+				if str(m.get("code", "")) != "": message.emit({"t": "net_back"})
 			room = m if str(m.get("code", "")) != "" else {}
 			# just walked into a room: tell it the perk I picked («المسعف»), if it does not know yet
 			if room.has("code") and str(room.code) != was and perk != "":
 				for p in room.get("players", []):
 					if str(p.get("name", "")) == username and str(p.get("perk", "")) != perk: send({"t": "set", "perk": perk})
+		"started": # the server sends no new room list when a round starts: note it here (a dropped connection keeps the room only in a round)
+			if in_room(): room["state"] = "game"
 		"gift": # the owner opened (or shut) the hidden character for me
 			secret = bool(m.get("on", true))
 			save()
