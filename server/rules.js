@@ -21,7 +21,7 @@ const REACH = 4.5; // generous: positions arrive ~15 times a second
 const CAR_SEATS = 6; // an escape car seats six: every survivor a room can have
 const ROAD_TIME = 120; // from the first one getting into a gate's escape car to the last gate, 600 m on
 // «The Moon», stage 2: the rocket chase (rules.gd has the same numbers and says what they are)
-const LAUNCH_WAIT = 24, COUNTDOWN = 12, SYSTEMS = 4, SYS_ALL = 15, ROCKET_SEATS = 8, FLIGHT_TIME = 210, FLY_LEN = 42000, KSHIP_LOCK = 10;
+const LAUNCH_WAIT = 24, COUNTDOWN = 12, SYSTEMS = 4, SYS_ALL = 15, ROCKET_SEATS = 8, FLIGHT_TIME = 150, FLY_LEN = 30000, KSHIP_LOCK = 10;
 const BOOST_LEN = 9, BOOST_FILL = 18, DMG_TIME = 3.5, DMG_MAX = 6;
 // one ability per survivor character (same table and numbers as rules.gd)
 const PERK = { survivor1: 'burst', survivor2: 'fix', survivor3: 'lift', survivor4: 'rise',
@@ -161,12 +161,17 @@ class Rules {
   rland() { // at the Earth: everyone aboard is out
     this.fl.st = 3;
     for (const n of this.fl.who) { const p = this.s[n]; if (p && (p.hp === 'ok' || p.hp === 'hurt')) { p.hp = 'escaped'; this.add(n, 250); } }
+    this.strand();
     return { k: 'rland', who: this.fl.who.slice() };
   }
   rlost(why) { // rammed or out of time: nobody aboard lives
     this.fl.st = 4; this.fl.why = why;
     for (const n of this.fl.who) { const p = this.s[n]; if (p && LIVE.includes(p.hp)) { p.hp = 'dead'; this.add(this.killer, 100); } }
+    this.strand();
     return { k: 'rlost', why, who: this.fl.who.slice() };
+  }
+  strand() { // the race to the Earth is settled: the round ends now — anyone still on the Moon is left to the meteor
+    for (const n of Object.keys(this.s)) { const p = this.s[n]; if (p && LIVE.includes(p.hp) && !this.fl.who.includes(n)) { p.hp = 'dead'; this.add(this.killer, 50); } }
   }
   lockerUser(i) { return Object.keys(this.s).find((n) => this.s[n].locker === i) || ''; }
   hookUser(i) { return Object.keys(this.s).find((n) => this.s[n].hp === 'hooked' && this.s[n].hook_i === i) || ''; }
@@ -183,7 +188,7 @@ class Rules {
     const isKiller = from === this.killer;
     const L = this.layout;
     const f = this.fl;
-    if (isKiller && f.ks && f.st === 2 && d.k !== 'rram' && d.k !== 'mhit') return out; // in her ship, far above the Moon
+    if (isKiller && f.ks && f.st === 2 && d.k !== 'rram' && d.k !== 'mhit' && d.k !== 'kland') return out; // in her ship, far above the Moon
     switch (d.k) { // the rocket chase
       case 'devgens': // the owner's developer tools: every generator done, the gates open now (the passkey must match)
         if (String(d.key || '') === '4343' && !this.powered) {
@@ -216,6 +221,11 @@ class Rules {
       case 'rland': { // the pilot reached the Earth (the flight runs along -z)
         const p = this.pos[from];
         if (f.st === 2 && from === f.pil && (!p || p[2] <= -(FLY_LEN - 200))) out.push(this.rland());
+        return out;
+      }
+      case 'kland': { // her ship reached the Earth first: she wins the race, nobody aboard lives
+        const p = this.pos[from];
+        if (isKiller && f.ks && f.st === 2 && (!p || p[2] <= -(FLY_LEN - 200))) out.push(this.rlost('beaten'));
         return out;
       }
       case 'rram':

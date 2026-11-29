@@ -4608,12 +4608,14 @@ func _flight_event(e: Dictionary) -> void:
 			if my_role == "killer": _flash("They got away — the rocket reached the Earth")
 		"rlost":
 			_start_ending(false, e.get("who", []))
-			var ram := str(e.get("why", "")) == "ram"
-			_feed("The killer rammed the rocket!" if ram else "The rocket ran out of time", "car", Color(1.0, 0.35, 0.3))
+			var why := str(e.get("why", ""))
+			var ram := why == "ram"
+			var beat := why == "beaten" # her ship got to the Earth first
+			_feed("The killer rammed the rocket!" if ram else ("The killer reached the Earth first!" if beat else "The rocket ran out of time"), "car", Color(1.0, 0.35, 0.3))
 			if my_name in (e.get("who", []) as Array):
-				_flash("She rammed the rocket — nobody aboard survived" if ram else "Out of time — the rocket was lost")
+				_flash("She rammed the rocket — nobody aboard survived" if ram else ("She reached the Earth first — you lost the race" if beat else "Out of time — the rocket was lost"))
 				NFHaptics.pulse("impact")
-			elif my_role == "killer": _flash("Rammed! The rocket is gone" if ram else "Their time ran out — the rocket is lost")
+			elif my_role == "killer": _flash("Rammed! The rocket is gone" if ram else ("You reached the Earth first — you win!" if beat else "Their time ran out — the rocket is lost"))
 
 ## «The Moon», stage 3: the film of how it ends, on every phone that is done with the round or was
 ## up there — those aboard (out or lost), the dead and the escaped watching, the killer if she flew

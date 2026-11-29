@@ -80,6 +80,7 @@ var wind: AudioStreamPlayer
 var sky_set := false        # the sky is turned toward the Earth on this phone
 var landed := false
 var sent_land := false
+var sent_kland := false # her ship reached the Earth (she wins the race)
 var sent_ram := false
 var pass_cd := 0.0
 var r_lift := 0.0           # the rocket on the pad: how far it has risen
@@ -1196,6 +1197,9 @@ func step_me(dt: float) -> void:
 			_collide(k_loc, R_KSHIP, 6.0)
 			m.body.position = kship_world()
 			_ram_check()
+			if not sent_kland and k_loc.z >= Rules.FLY_LEN: # she got to the Earth first: she wins the race
+				sent_kland = true
+				m._ev({"k": "kland"})
 	m.body.velocity = Vector3.ZERO
 
 ## Desktop: W/S steer up and down, R / F push the throttle up and back.
@@ -1295,6 +1299,9 @@ func _bot_fly(dt: float) -> void:
 	if not sent_ram and rocket.visible and catch_dist() < RAM_D:
 		sent_ram = true
 		for e in m.rules.handle({"k": "rram"}, kn): m._on_event(e)
+	if not sent_kland and k_loc.z >= Rules.FLY_LEN:
+		sent_kland = true
+		for e in m.rules.handle({"k": "kland"}, kn): m._on_event(e)
 	for i in met.size(): # her own meteors (the rules hear it as her)
 		if gone.has(i) or sent.has(i): continue
 		var z: float = met[i][0]
@@ -1615,7 +1622,7 @@ func on_event(e: Dictionary) -> void:
 	match str(e.get("k", "")):
 		"launch":
 			r_loc = Vector3.ZERO; r_vel = Vector3.ZERO; throttle = 0.0
-			sent_land = false; sent_ram = false; handed = false
+			sent_land = false; sent_ram = false; sent_kland = false; handed = false
 			_launch_sound()
 			if m.body.position.distance_to(NightWorld.MOON_ROCKET) < 200.0 or me_mode() != "": shake(0.6)
 		"sys": # a startup switch: everyone aboard hears it go

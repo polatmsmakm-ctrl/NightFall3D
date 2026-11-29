@@ -1727,3 +1727,11 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
 - Server (`server.js` `chat`, **Render deploy**): `{t:"chat", m, team}` → `{t:"chat", n, m, team}` to the
   rest of the room; team skips the killer, the killer cannot send team; 120 characters, one message per
   0.6 s. `node server/test.js` covers it; `tools/chat.tscn` the phone side; `tools/shot38.tscn` photographs both.
+
+## The race to the Earth (the owner, 29 Nov)
+- The flight is **2:30 and 30 km** now (`FLIGHT_TIME` 150, `FLY_LEN` 30000 in both rules files): cruising
+  flat out it takes about 2:10, so the margin is the same as before.
+- **Whoever reaches the Earth first wins**: the pilot's phone sends `rland` (survivors win), the
+  killer's phone (or the computer killer) sends `kland` when her ship gets there first (`rlost` with
+  why `beaten`; the server checks her position like `rland`). Either way the race is settled at once:
+  `_strand()` / `strand()` gives anyone still on the Moon to the meteor, so the round ends with no wait.

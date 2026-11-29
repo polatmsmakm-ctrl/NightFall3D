@@ -206,7 +206,16 @@ func _rules_only() -> void:
 	r2.apply(JSON.parse_string(JSON.stringify(snap)))
 	check(int(r2.fl.st) == 2 and str(r2.fl.pil) == "A" and 12 in (r2.fl.hits as Array), "rules: the flight goes through a snapshot")
 	r.handle({"k": "rram"}, "K")
-	check(int(r.fl.st) == 4 and r.hp("A") == "dead" and r.hp("B") == "dead" and r.hp("C") == "ok", "rules: rammed — everyone aboard is lost, the one left behind is not")
+	check(int(r.fl.st) == 4 and r.hp("A") == "dead" and r.hp("B") == "dead" and r.hp("C") == "dead", "rules: rammed — everyone aboard is lost, the race is settled: the one left behind too, and the round is over")
+	r.tick(0.05)
+	check(r.over, "rules: and the round ends at once")
+	# the killer's ship reaching the Earth first wins the race
+	var rk := Rules.new()
+	rk.setup(5, 2, 0, 0, [{"name": "A", "role": "survivor", "char": "survivor1"}, {"name": "K", "role": "killer", "char": "killer"}], 1)
+	rk.fl.st = 2; rk.fl.who = ["A"]; rk.fl.pil = "A"; rk.fl.ks = true; rk.s["A"].hp = "ok"
+	rk.handle({"k": "kland"}, "K")
+	check(int(rk.fl.st) == 4 and str(rk.fl.why) == "beaten" and rk.hp("A") == "dead", "rules: her ship at the Earth first — she wins, the rocket is lost")
+	check(Rules.FLIGHT_TIME == 150.0 and Rules.FLY_LEN == 30000.0, "rules: the flight is 2:30 and 30 km")
 	# out of time
 	var t := Rules.new()
 	t.moon = true
