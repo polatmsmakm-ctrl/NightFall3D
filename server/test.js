@@ -30,7 +30,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
   for (const f of ['/tmp/nf_test_stats.json', '/tmp/nf_test_accounts.json']) { try { require('fs').unlinkSync(f); } catch (e) { /* none */ } }
-  const srv = spawn(process.execPath, [`${__dirname}/server.js`], { env: { ...process.env, PORT: String(PORT), STATS_FILE: '/tmp/nf_test_stats.json', ACCOUNTS_FILE: '/tmp/nf_test_accounts.json', GRACE_MS: '1500' }, stdio: 'ignore' });
+  const srv = spawn(process.execPath, [`${__dirname}/server.js`], { env: { ...process.env, PORT: String(PORT), STATS_FILE: '/tmp/nf_test_stats.json', ACCOUNTS_FILE: '/tmp/nf_test_accounts.json', GRACE_MS: '1500', AGORA_APPID: 'testapp0123456789abcdef01234567', AGORA_CERT: 'testcert0123456789abcdef0123456' }, stdio: 'ignore' });
   await wait(700);
   const host = client('Rashid');
   const mate = client('Badr');
@@ -132,6 +132,30 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   sender.send({ t: 'chat', m: 'flood' });
   await wait(200);
   ok(mateSurv.count('chat') === 2, 'a second message inside 0.6 s is dropped');
+
+  // --- voice chat (Agora): a token for the room's channel, and the «Team» switch in the room list ---
+  const agora = require('./agora');
+  sender.send({ t: 'vtok' });
+  await wait(200);
+  const vt = sender.last('vtok');
+  ok(vt && vt.app === 'testapp0123456789abcdef01234567' && vt.ch === 'nf' + sender.room.code, 'a voice token for the room channel', JSON.stringify(vt && { app: vt.app, ch: vt.ch }));
+  ok(vt && vt.uid === agora.uidOf(sender.name) && /^007[A-Za-z0-9+/=]+$/.test(vt.tok), 'with my uid and an AccessToken2');
+  const raw = require('zlib').inflateSync(Buffer.from(vt.tok.slice(3), 'base64'));
+  const sl = raw.readUInt16LE(0);
+  const al = raw.readUInt16LE(2 + sl);
+  ok(sl === 32 && raw.slice(4 + sl, 4 + sl + al).toString() === vt.app, 'the token carries the App ID and a 32-byte signature');
+  ok(!JSON.stringify(vt).includes('testcert'), 'the certificate never leaves the server');
+  ok(agora.uidOf('Rashid') === agora.uidOf('rashid') && agora.uidOf('Rashid') > 0, 'uids ignore case and are never 0');
+  sender.send({ t: 'vteam', on: true });
+  await wait(200);
+  const vrow = (c, n) => c.room.players.find((p) => p.name === n);
+  ok(vrow(theKiller, sender.name).vt === true, 'the killer\'s phone learns a survivor went Team (to mute them)');
+  theKiller.send({ t: 'vteam', on: true });
+  await wait(200);
+  ok(vrow(sender, killer).vt === false, 'the killer cannot go Team');
+  sender.send({ t: 'vteam', on: false });
+  await wait(200);
+  ok(vrow(theKiller, sender.name).vt === false, 'and back to All');
 
   // --- the round's event and the call to prayer come from the room seed ---
   const { Rules } = require(`${__dirname}/rules.js`);

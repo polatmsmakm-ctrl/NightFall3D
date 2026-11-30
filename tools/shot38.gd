@@ -8,12 +8,14 @@ func _ready() -> void:
 	Net.username = "Rashid"; Net.state = "online"
 	Net.room = {"code": "4821", "players": [{"name": "Rashid", "role": "survivor"}, {"name": "Badr", "role": "killer"}, {"name": "Sara", "role": "survivor"}]}
 	var f = load("res://tools/voice_fake.gd").new()
-	Voice._gme = f; Voice._app = "1"; Voice._key = "k"
+	Voice._rtc = f
 	for i in 4: await get_tree().process_frame
-	f.events.append({"type": Voice.EV_ENTER, "data": {"result": 0}})
+	Net.message.emit({"t": "vtok", "app": "a", "ch": "nf4821", "uid": Voice.uid("Rashid"), "tok": "007x"})
+	for i in 2: await get_tree().process_frame
+	f.events.append({"type": "joined", "uid": Voice.uid("Rashid")})
 	for i in 3: await get_tree().process_frame
 	Voice.toggle_mic()
-	f.events.append({"type": Voice.EV_USER_UPDATE, "data": {"event_id": Voice.ID_HAS_AUDIO, "user_list": [Voice.oid("Sara")]}})
+	f.events.append({"type": "vol", "list": [[0, 120, 1], [Voice.uid("Sara"), 90, 1]]})
 	Net.message.emit({"t": "chat", "n": "Sara", "m": "I'm on the gen by the market", "team": true})
 	Net.message.emit({"t": "chat", "n": "Badr", "m": "I can hear you all...", "team": false})
 	Chat.say("coming, 20 seconds")

@@ -24,18 +24,6 @@ jobs:
           mkdir -p "$TDIR"
           unzip -q tpl.tpz -d tplx
           mv tplx/templates/* "$TDIR/"
-      - name: Voice chat keys
-        env:
-          GME_APPID: ${{ secrets.GME_APPID }}
-          GME_KEY: ${{ secrets.GME_KEY }}
-        run: |
-          # scripts/voice.gd reads these; with no secrets the game simply has no voice chat
-          if [ -n "$GME_APPID" ] && [ -n "$GME_KEY" ]; then
-            printf 'extends RefCounted\nconst APP_ID := "%s"\nconst KEY := "%s"\n' "$GME_APPID" "$GME_KEY" > scripts/voice_keys.gd
-            echo "voice keys written"
-          else
-            echo "::warning::no GME_APPID / GME_KEY secrets: voice chat is off in this build"
-          fi
       - name: Import assets
         run: /Applications/Godot.app/Contents/MacOS/Godot --headless --path . --import || true
       - name: Export Xcode project

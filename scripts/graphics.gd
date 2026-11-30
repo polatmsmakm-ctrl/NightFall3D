@@ -524,7 +524,8 @@ func _edit_controls() -> void:
 		_panel.visible = menu_open)
 	add_child(_editor)
 
-## Voice chat (Tencent GME, scripts/voice.gd): on / off, and how loud the others are (0-200%).
+## Voice chat (Agora, scripts/voice.gd): on / off, how loud the others are (0-200%), noise reduction,
+## the link and the delay, and the killer's optional voice.
 func _voice_rows(v: Control) -> void:
 	var vb := Button.new()
 	vb.custom_minimum_size.y = 46
@@ -536,6 +537,25 @@ func _voice_rows(v: Control) -> void:
 	v.add_child(vb)
 	_num_row(v, "_voice", "Voice volume", 0.0, 200.0, 5.0, "%d%%", func() -> float: return float(Voice.volume),
 		func(x: float) -> void: Voice.set_volume(int(x)))
+	var nr := Button.new()
+	nr.custom_minimum_size.y = 46
+	nr.text = "Noise reduction: %s" % Voice.ains_name()
+	nr.pressed.connect(func() -> void:
+		Voice.set_ains((Voice.ains + 1) % Voice.AINS.size())
+		nr.text = "Noise reduction: %s" % Voice.ains_name())
+	NFUI.dress(nr, "mic")
+	v.add_child(nr)
+	var st := Label.new()
+	st.text = Voice.status_text()
+	st.add_theme_font_size_override("font_size", 14)
+	st.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	st.modulate = Color(0.7, 0.95, 0.75)
+	v.add_child(st)
+	var upd := func() -> void:
+		if is_instance_valid(st): st.text = Voice.status_text()
+	Voice.changed.connect(upd)
+	st.tree_exiting.connect(func() -> void:
+		if Voice.changed.is_connected(upd): Voice.changed.disconnect(upd))
 	# the killer's voice changer: what the others hear while I play the killer (off by default)
 	var kv := Button.new()
 	kv.custom_minimum_size.y = 46
@@ -554,7 +574,7 @@ func _voice_rows(v: Control) -> void:
 	NFUI.dress(hm, "speaker")
 	v.add_child(hm)
 	var kn := Label.new()
-	kn.text = "Only while you play the killer, with your mic on. Wear headphones to test."
+	kn.text = "Killer voice: only while you play the killer, with your mic on; everyone else always sounds natural. Hear myself works with earphones."
 	kn.add_theme_font_size_override("font_size", 14)
 	kn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	kn.modulate = Color(0.85, 0.75, 0.7)

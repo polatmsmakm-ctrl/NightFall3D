@@ -1,6 +1,8 @@
 extends Node
-## Voice chat (scripts/voice.gd) with a fake GME: joining the room, the team switch, the killer's
-## team, who is talking, the mic permission, leaving. `godot --headless --path . res://tools/voice.tscn`
+## Voice chat (scripts/voice.gd) with a fake NFVoiceRTC: asking the server for a token, joining the
+## channel, the mic / speaker / Team buttons, the Team mutes on the killer's and a Team survivor's
+## phone, who is talking, the delay readout, the mic permission, the killer's voice, leaving.
+## `godot --headless --path . res://tools/voice.tscn`
 var fails := 0
 func ok(c: bool, what: String) -> void:
 	print(("V ok   " if c else "V FAIL ") + what)
@@ -9,70 +11,122 @@ func ok(c: bool, what: String) -> void:
 func frames(n := 3) -> void:
 	for i in n: await get_tree().process_frame
 
+func sent(t: String):
+	for i in range(Voice.sent.size() - 1, -1, -1):
+		if str(Voice.sent[i].get("t", "")) == t: return Voice.sent[i]
+	return null
+
 func _ready() -> void:
 	var f = load("res://tools/voice_fake.gd").new()
-	ok(not Voice.available(), "no extension, no keys: voice is off")
-	Voice._gme = f; Voice._app = "1400000000"; Voice._key = "k"
-	ok(Voice.available(), "with the extension and keys it is available")
+	ok(not Voice.available(), "no extension: voice is off")
+	Voice._rtc = f
+	ok(Voice.available(), "with the extension it is available")
+	Voice.team_only = false; Voice.killer_voice = 0; Voice.ains = 0
 	Net.set_process(false)
 	Net.username = "Rashid"; Net.state = "online"
 	Net.room = {"code": "4821", "players": [{"name": "Rashid", "role": "survivor"}, {"name": "Badr", "role": "killer"}, {"name": "Sara", "role": "survivor"}]}
 	await frames()
-	var e = f.last("enter")
-	ok(e != null and e[1] == "nf4821" and e[3] == 1 and e[4] == false, "joins nf4821 as team 1 in everyone mode: %s" % [e])
-	ok(Voice.state == "joining", "joining")
-	f.events.append({"type": Voice.EV_ENTER, "data": {"result": 0}})
+	ok(sent("vtok") != null and Voice.state == "token", "asks the server for a voice token")
+	Net.message.emit({"t": "vtok", "app": "appid", "ch": "nf4821", "uid": Voice.uid("Rashid"), "tok": "007abc"})
 	await frames()
-	ok(Voice.state == "in", "in the room")
-	ok(f.last("speaker") != null and f.last("volume")[1] == Voice.volume, "speaker on, volume set")
-	ok(Voice._box.visible and Voice._team_b.visible, "mic and Team buttons show for a survivor")
+	var j = f.last("join")
+	ok(f.last("init") != null and f.last("init")[1] == "appid", "starts Agora with the App ID from the server")
+	ok(j != null and j[1] == "nf4821" and j[2] == "007abc" and j[3] == Voice.uid("Rashid"), "joins nf4821 with the token and my uid: %s" % [j])
+	ok(f.last("ains")[1] == 2, "AI noise suppression in the low-delay mode")
+	ok(Voice.state == "joining", "joining")
+	f.events.append({"type": "joined", "uid": Voice.uid("Rashid")})
+	await frames()
+	ok(Voice.state == "in", "in the channel")
+	ok(f.last("volume")[1] == Voice.volume and f.last("listen")[1] == true and f.last("mic")[1] == false, "volume set, hearing everyone, mic shut")
+	ok(Voice._box.visible and Voice._mic_b.visible and Voice._spk_b.visible and Voice._team_b.visible, "mic, sound and Team buttons for a survivor")
+	ok(Voice._mic_b.label == "Mic off", "the mic button says Mic off")
 	Voice.toggle_mic()
-	ok(Voice.mic and f.last("mic")[1] == true, "mic opens")
+	ok(Voice.mic and f.last("mic")[1] == true and Voice._mic_b.label == "Mic on", "mic opens")
+	f.events.append({"type": "vol", "list": [[0, 140, 1], [Voice.uid("Sara"), 80, 1]]})
+	await frames()
+	ok(Voice.is_talking("Sara") and Voice.level > 0.2 and Voice._mic_b.level > 0.2, "Sara is talking; my level lights the mic ring")
+	ok(Voice._talk_l.text.find("Sara") >= 0, "her name shows")
+	await get_tree().create_timer(0.7).timeout
+	ok(not Voice.is_talking("Sara"), "and goes when she stops")
+	Voice.toggle_listen()
+	ok(f.last("listen")[1] == false and Voice._spk_b.slash and Voice._spk_b.label == "Muted", "the sound button mutes everyone")
+	Voice.toggle_listen()
+	ok(f.last("listen")[1] == true, "and back")
+	# Team: I mute the killer on my phone and tell the room
 	Voice.toggle_team()
-	ok(Voice.team_only and f.last("team_only")[1] == true, "Team: only survivors hear me")
+	await frames()
+	ok(Voice.team_only and sent("vteam") != null and sent("vteam").on == true, "Team: the room is told")
+	ok(f.last("mute") != null and f.last("mute")[1] == Voice.uid("Badr") and f.last("mute")[2] == true, "a Team survivor does not hear the killer")
 	ok(Voice._talk_l.text.find("killer can't hear") >= 0, "the screen says the killer can't hear")
 	Voice.toggle_team()
-	ok(not Voice.team_only and f.last("team_only")[1] == false, "back to everyone")
-	f.events.append({"type": Voice.EV_USER_UPDATE, "data": {"event_id": Voice.ID_HAS_AUDIO, "user_list": [Voice.oid("Sara")]}})
 	await frames()
-	ok(Voice.is_talking("Sara"), "Sara is talking")
-	f.events.append({"type": Voice.EV_USER_UPDATE, "data": {"event_id": Voice.ID_NO_AUDIO, "user_list": [Voice.oid("Sara")]}})
+	ok(not Voice.team_only and f.last("mute")[2] == false, "back to All: the killer is heard again")
+	# delay and link readout
+	f.events.append({"type": "net", "tx": 1, "rx": 2})
+	f.events.append({"type": "delay", "uid": Voice.uid("Sara"), "net": 60, "jitter": 40, "loss": 0})
 	await frames()
-	await get_tree().create_timer(0.8).timeout
-	ok(not Voice.is_talking("Sara"), "and stops")
-	# I become the killer: team 2, no Team switch
-	Voice.team_only = true
+	ok(Voice.delay_ms == 100 and Voice.status_text().find("100 ms") >= 0 and Voice.status_text().find("good") >= 0, "delay and link: %s" % Voice.status_text())
+	# I become the killer; Sara is on Team: the killer's phone mutes her
 	Net.room.players[0].role = "killer"; Net.room.players[1].role = "survivor"
+	Net.room.players[2]["vt"] = true
 	await frames()
-	ok(f.last("team")[1] == 2 and not Voice.team_only, "as the killer: team 2, always heard by everyone")
 	ok(not Voice._team_b.visible, "no Team button for the killer")
-	# mic permission: not asked yet -> iOS prompt -> granted -> open
-	Voice.mic = false; f.perm = 0
-	Voice.toggle_mic()
+	var m = f.last("mute")
+	ok(m[1] == Voice.uid("Sara") and m[2] == true, "the killer does not hear a Team survivor")
+	Net.room.players[2]["vt"] = false
 	await frames()
-	ok(f.last("ask") != null and Voice.mic, "asks for the mic, then opens it")
-	f.perm = 1; Voice.mic = false
-	Voice.toggle_mic()
-	ok(Voice.state == "denied" and not Voice.mic, "a refused mic says so")
-	Voice.state = "in"
-	# the killer's voice changer: off by default, then «Beast»; a survivor's voice is never changed
-	ok(f.last("fx") != null and f.last("fx")[1] == 0, "killer voice off by default (%s)" % [f.last("fx")])
-	Voice.mic = true
+	ok(f.last("mute")[1] == Voice.uid("Sara") and f.last("mute")[2] == false, "until she goes back to All")
+	# the killer's voice: off by default, then Beast; never on a survivor
+	ok(f.last("fx") != null and f.last("fx")[1] == 0, "killer voice off by default")
 	Voice.set_killer_voice(3)
 	await frames()
-	ok(Voice.killer_voice_name() == "Beast" and f.last("fx")[1] == 8, "Beast: GME's caged-animal voice (%s)" % [f.last("fx")])
+	ok(Voice.killer_voice_name() == "Beast" and f.last("fx")[1] == 3, "Beast on the killer's mic")
 	Voice.set_hear_me(true)
 	await frames()
-	ok(f.last("loop") != null and f.last("loop")[1] == true, "hear myself: loop-back on")
+	ok(f.last("mon") != null and f.last("mon")[1] == true, "hear myself on")
 	Voice.set_hear_me(false)
 	Net.room.players[0].role = "survivor"; Net.room.players[1].role = "killer"
 	await frames()
-	ok(f.last("fx")[1] == 0 and f.last("loop")[1] == false, "back to a survivor: my own voice, loop-back off")
+	ok(f.last("fx")[1] == 0 and f.last("mon")[1] == false, "a survivor again: my own voice, monitor off")
 	Voice.set_killer_voice(0)
-	# leaving the room
+	# mic permission
+	Voice._set_mic(false); f.perm = 0
+	Voice.toggle_mic()
+	await frames()
+	ok(f.last("ask") != null and Voice.mic, "asks iOS for the mic, then opens it")
+	Voice._set_mic(false); f.perm = 1
+	Voice.toggle_mic()
+	ok(Voice.state == "denied" and not Voice.mic and Voice._mic_b.label == "Blocked", "a refused mic says so")
+	Voice.state = "in"; f.perm = 2
+	# the token runs out: a new one is asked for and handed to Agora
+	Voice.sent.clear()
+	f.events.append({"type": "expire"})
+	await frames()
+	ok(sent("vtok") != null, "asks for a fresh token when Agora says it runs out")
+	Net.message.emit({"t": "vtok", "app": "appid", "ch": "nf4821", "uid": Voice.uid("Rashid"), "tok": "007new"})
+	await frames()
+	ok(f.last("renew") != null and f.last("renew")[1] == "007new", "and renews it without leaving")
+	Voice.set_ains(1)
+	ok(f.last("ains")[1] == 0 and Voice.ains_name() == "Balanced", "noise reduction can be changed live")
+	Voice.set_ains(0)
+	# a server without the Agora keys
 	Net.room = {}
 	await frames()
-	ok(f.last("leave") != null and Voice.state == "off" and not Voice._box.visible, "leaving the room leaves the voice room")
-	ok(Voice.oid("Badr") == Voice.oid("badr") and int(Voice.oid("x")) > 10000, "ids from the name, above 10000")
+	ok(f.last("leave") != null and Voice.state == "off" and not Voice._box.visible, "leaving the room leaves the channel")
+	Net.room = {"code": "5000", "players": [{"name": "Rashid", "role": "survivor"}]}
+	Voice._retry = 0.0
+	await frames()
+	Net.message.emit({"t": "vtok", "err": "off"})
+	await frames()
+	ok(Voice.state == "error" and Voice.note.find("off on the server") >= 0, "a server with no keys: says voice is off")
+	Net.room = {}
+	await frames()
+	ok(Voice.uid("Badr") == Voice.uid("badr") and Voice.uid("Rashid") > 0, "uids from the name")
+	ok(Voice.uid("Rashid") == 0x0 + _fnv("rashid"), "same FNV-1a as the server")
 	print("V done, %d failed" % fails)
 	get_tree().quit(1 if fails > 0 else 0)
+
+func _fnv(s: String) -> int:
+	var h := 2166136261
+	for b in s.to_utf8_buffer(): h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+	return h

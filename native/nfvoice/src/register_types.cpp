@@ -8,7 +8,7 @@ using namespace godot;
 
 static void initialize_nfvoice(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
-	GDREGISTER_CLASS(NFVoiceGME);
+	GDREGISTER_CLASS(NFVoiceRTC);
 }
 
 static void uninitialize_nfvoice(ModuleInitializationLevel p_level) {

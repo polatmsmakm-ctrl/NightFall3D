@@ -1,6 +1,6 @@
-// NFVoiceGME: the game's bridge to Tencent Cloud GME voice chat (iOS). Built by
-// .github/workflows/voice-plugin.yml into addons/nfvoice/bin/nfvoice.xcframework; used by
-// scripts/voice.gd. Every call runs on the main thread (GME wants all calls on one thread).
+// NFVoiceRTC: the game's bridge to Agora's voice SDK (iOS). Built by .github/workflows/voice-plugin.yml
+// into addons/nfvoice/bin/nfvoice.xcframework; used by scripts/voice.gd. Every call runs on the main
+// thread; Agora's callbacks are queued here and handed to GDScript by pop_events().
 #pragma once
 
 #include <godot_cpp/classes/ref_counted.hpp>
@@ -11,29 +11,28 @@
 
 namespace godot {
 
-class NFVoiceGME : public RefCounted {
-	GDCLASS(NFVoiceGME, RefCounted)
+class NFVoiceRTC : public RefCounted {
+	GDCLASS(NFVoiceRTC, RefCounted)
 
 protected:
 	static void _bind_methods();
 
 public:
-	int init(const String &app_id, const String &open_id);
-	void poll();
-	int enter(const String &room, const String &key, int team, bool team_only);
+	int init(const String &app_id);
+	int join(const String &channel, const String &token, int64_t uid);
 	int leave();
+	int renew(const String &token);
 	int set_mic(bool on);
-	int set_speaker(bool on);
+	int set_listen(bool on);
+	int mute_remote(int64_t uid, bool mute);
 	int set_volume(int vol);
-	int set_voice_type(int type);
-	int set_loopback(bool on);
-	int set_team(int team);
-	int set_team_only(bool on);
-	void tick_position(int range);
+	int set_ains(int mode);
+	int set_fx(int kind);
+	int set_monitor(bool on);
 	Array pop_events();
 	int mic_permission();
 	void request_mic();
-	Dictionary consts();
+	String version();
 };
 
 } // namespace godot

@@ -4,6 +4,7 @@ const http = require('http');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Rules } = require('./rules');
+const agora = require('./agora');
 
 const PORT = process.env.PORT || 8080;
 const MAX_PLAYERS = 7;
@@ -107,7 +108,7 @@ function adopt(c, old) {
   if (!r || rooms.get(r.code) !== r) return false;
   const i = r.members.indexOf(old);
   if (i < 0) return false;
-  c.room = r; c.role = old.role; c.char = old.char; c.perk = old.perk;
+  c.room = r; c.role = old.role; c.char = old.char; c.perk = old.perk; c.vteam = old.vteam;
   r.members[i] = c;
   send(c, roomView(r));
   return true;
@@ -126,7 +127,7 @@ const validName = (n) => typeof n === 'string' && n.trim().length >= 2 && n.trim
 function roomView(r) {
   return {
     t: 'room', code: r.code, host: r.host, map: r.map, theme: r.theme, gun: !!r.gun, sniper: !!r.sniper, state: r.state,
-    players: r.members.map((m) => ({ name: m.name, role: m.role, char: m.char, perk: m.perk || '' })),
+    players: r.members.map((m) => ({ name: m.name, role: m.role, char: m.char, perk: m.perk || '', vt: !!m.vteam })),
   };
 }
 function broadcast(r, obj, except) { for (const m of r.members) if (m !== except) send(m, obj); }
@@ -174,6 +175,7 @@ function leaveRoom(c) {
 function joinRoom(c, r) {
   leaveRoom(c);
   const hasKiller = r.members.some((m) => m.role === 'killer');
+  c.vteam = false;
   c.role = hasKiller ? 'survivor' : 'killer';
   c.char = hasKiller ? freeSurvivor(r) : 'killer';
   c.room = r;
@@ -328,7 +330,7 @@ const handlers = {
     }
     if (m.role === 'killer' && c.role !== 'killer') {
       if (r.members.some((x) => x.role === 'killer')) return send(c, { t: 'error', code: 'killer_taken' });
-      c.role = 'killer'; c.char = 'killer';
+      c.role = 'killer'; c.char = 'killer'; c.vteam = false;
     } else if (m.role === 'survivor' && c.role !== 'survivor') {
       c.role = 'survivor'; c.char = freeSurvivor(r);
     }
@@ -427,6 +429,25 @@ const handlers = {
       if (team && x.role === 'killer') continue;
       send(x, { t: 'chat', n: c.name, m: text, team });
     }
+  },
+  vtok(c) { // voice chat (Agora): a token for this room's channel, made here with the App Certificate
+    const r = c.room;
+    if (!r || !c.name) return;
+    if (!agora.enabled()) { send(c, { t: 'vtok', err: 'off' }); return; }
+    const now = Date.now();
+    if (c.vtokAt && now - c.vtokAt < 2000) return;
+    c.vtokAt = now;
+    const ch = 'nf' + r.code;
+    const uid = agora.uidOf(c.name);
+    send(c, { t: 'vtok', app: agora.APP, ch, uid, tok: agora.token(ch, uid) });
+  },
+  vteam(c, m) { // a survivor's «Team» voice switch: the room list carries it, so every phone can mute the right voices
+    const r = c.room;
+    if (!r) return;
+    const on = m.on === true && c.role !== 'killer';
+    if (!!c.vteam === on) return;
+    c.vteam = on;
+    broadcast(r, roomView(r));
   },
   ev(c, m) { // a player's input; the server referees and tells everyone what happened
     const r = c.room;

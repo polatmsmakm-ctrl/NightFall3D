@@ -1,12 +1,12 @@
 name: Build voice plugin
-# Builds the NFVoiceGME GDExtension (native/nfvoice, Tencent GME voice chat) for iOS and commits
-# addons/nfvoice back to the branch it ran on. Run it by hand after native/nfvoice or the GME SDK
-# in native/gme changes; the IPA build only uses what it committed.
+# Builds the NFVoiceRTC GDExtension (native/nfvoice, Agora voice chat) for iOS and commits
+# addons/nfvoice back to the branch it ran on. Runs by itself when native/** changes on a claude/**
+# branch; the IPA build only uses what it committed.
 on:
   workflow_dispatch: {}
   push:
     branches: ["claude/**"]
-    paths: ["native/**", ".github/workflows/voice-plugin.yml"]
+    paths: ["native/**", ".github/workflows/voice-plugin.yml", "server/agora.js"]
 jobs:
   build:
     runs-on: macos-15
@@ -14,52 +14,102 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Find the GME SDK
+      - name: Check the server's token builder against Agora's own package
+        run: |
+          set -e
+          mkdir -p /tmp/at && cd /tmp/at && npm init -y >/dev/null && npm install --silent agora-token@2
+          cd "$GITHUB_WORKSPACE"
+          cat > /tmp/at/cmp.js <<'EOF'
+          const zlib = require('zlib');
+          const off = require('/tmp/at/node_modules/agora-token');
+          const mine = require(process.argv[2]);
+          const app = '970CA35de60c44645bbae8a215061b33', cert = '5CFd2fd1755d40ecb72977518be15d3b';
+          let bad = 0;
+          for (const [ch, uid] of [['nf4821', 123456789], ['nf1000', 4294967295], ['nf9999', 1]]) {
+            const t = off.RtcTokenBuilder.buildTokenWithUid(app, cert, ch, uid, off.RtcRole.PUBLISHER, 21600, 21600);
+            const raw = zlib.inflateSync(Buffer.from(t.slice(3), 'base64'));
+            const sl = raw.readUInt16LE(0), al = raw.readUInt16LE(2 + sl), o = 4 + sl + al;
+            const issue = raw.readUInt32LE(o), salt = raw.readUInt32LE(o + 8);
+            const m = mine.build007(app, cert, ch, uid, 21600, issue, salt);
+            console.log(t === m ? 'same' : 'DIFFERENT', ch, uid);
+            if (t !== m) { bad++; console.log(' agora:', t); console.log(' ours: ', m); }
+          }
+          process.exit(bad ? 1 : 0);
+          EOF
+          node /tmp/at/cmp.js "$GITHUB_WORKSPACE/server/agora.js"
+      - name: Get the Agora voice SDK
         id: sdk
         run: |
           set -e
-          mkdir -p /tmp/gme native/gme
-          # Tencent's public download of the iOS native SDK (the SDK Download Guide, v2.9.15) unless a
-          # copy is already in native/gme
-          if ! ls native/gme/*.zip >/dev/null 2>&1; then
-            curl -sSL --fail -o /tmp/gme_sdk.zip "https://dldir1v6.qq.com/hudongzhibo/QCloud_TGP/GME/GME2.9.15.intl/iOS/GME_ios_audio_sdk_2.9.15.6fa587cb.zip"
-            unzip -qo /tmp/gme_sdk.zip -d /tmp/gme
-          fi
-          for z in native/gme/*.zip; do [ -f "$z" ] && unzip -qo "$z" -d /tmp/gme; done
-          cp -R native/gme/. /tmp/gme/ 2>/dev/null || true
-          # the iOS device slice of GMESDK (a .framework, or inside an .xcframework)
-          FW=$(find /tmp/gme -type d -name "GMESDK.framework" -path "*ios-arm64*" ! -path "*simulator*" | head -1)
-          [ -z "$FW" ] && FW=$(find /tmp/gme -type d -name "GMESDK.framework" ! -path "*simulator*" ! -path "*macos*" | head -1)
-          [ -z "$FW" ] && { echo "::error::GMESDK.framework not found under native/gme"; find /tmp/gme -maxdepth 4; exit 1; }
-          echo "fw=$FW" >> $GITHUB_OUTPUT
-          echo "dir=$(dirname "$FW")" >> $GITHUB_OUTPUT
-          file "$FW/GMESDK"
-          lipo -info "$FW/GMESDK" || true
-          # GME 2.9 ships GMESDK plus helper frameworks (libgmefdkaac, libgmeogg, libgmelamemp3,
-          # libgmesoundtouch) beside it: link all of them, embed the dynamic ones
-          LINK=""; DYNS=""; FDIRS=""; SEEN=" "
-          # the device copy of every GME framework: in the same folder as GMESDK (Release-iphoneos),
-          # or the ios-arm64 slice of each .xcframework
-          for f in $(find /tmp/gme -type d -name "*.framework" ! -path "*simulator*" ! -path "*macos*" ! -path "*.framework/*" | tr ' ' '?'); do
-            f=$(echo "$f" | tr '?' ' ')
-            n=$(basename "$f" .framework)
-            case "$f" in *.xcframework/*) case "$f" in *ios-arm64/*) ;; *) continue ;; esac ;; esac
-            case "$SEEN" in *" $n "*) continue ;; esac
-            case "$n" in GMESDK|libgme*) ;; *) continue ;; esac
-            SEEN="$SEEN$n "
-            LINK="$LINK -framework $n"
-            FDIRS="$FDIRS -F$(dirname "$f")"
-            echo "$n: $f"
-            if file "$f/$n" | grep -q "dynamically linked"; then DYNS="$DYNS $n"; echo "$n=$f" >> /tmp/gme_dyn.txt; fi
+          mkdir -p /tmp/agora && cd /tmp/agora
+          got=""
+          for v in 4.6.3 4.6.2 4.6.1 4.6.0 4.5.2 4.5.1 4.5.0; do
+            u="https://download.agora.io/sdk/release/Agora_Native_SDK_for_iOS_v${v}_VOICE.zip"
+            if curl -sSL --fail -o sdk.zip "$u"; then got="$u"; break; fi
           done
-          LINK="$FDIRS $LINK"
-          echo "link=$LINK" >> $GITHUB_OUTPUT
-          echo "dyns=$DYNS" >> $GITHUB_OUTPUT
-          echo "frameworks:$LINK / dynamic:$DYNS"
-          ls "$FW/Headers"
-          grep -n "ITMG_MAIN_EVENT_TYPE_ENTER_ROOM\|EVNET_TYPE_USER_UPDATE\|EVENT_ID_USER_HAS_AUDIO\|RANGE_AUDIO_MODE\|UpdateSelfPosition\|SetRangeAudioTeamID\|SetRangeAudioMode\|GenAuthBuffer\|InitEngine\|EnterRoom\|SetSpeakerVolume\|UpdateAudioRecvRange" -r "$FW/Headers" | head -60
-          grep -n -A3 "UpdateSelfPosition" "$FW/Headers/TMGEngine.h" | head -12
+          if [ -z "$got" ]; then
+            # Agora's Swift package lists its binary zips: take the AgoraRtcKit one from there
+            for repo in AgoraAudio_iOS AgoraRtcEngine_iOS; do
+              curl -sSL "https://raw.githubusercontent.com/AgoraIO/$repo/main/Package.swift" -o pkg.swift || continue
+              grep -o 'https://[^"]*\.zip' pkg.swift | sort -u > urls.txt || true
+              [ -s urls.txt ] || continue
+              mkdir -p libs
+              while read z; do curl -sSL --fail -o p.zip "$z" && unzip -qo p.zip -d libs/; done < urls.txt
+              got="spm:$repo"; break
+            done
+          fi
+          [ -z "$got" ] && { echo "::error::could not download the Agora iOS voice SDK"; exit 1; }
+          echo "SDK: $got"
+          [ -f sdk.zip ] && unzip -qo sdk.zip -d .
+          KIT=$(find /tmp/agora -type d -name "AgoraRtcKit.xcframework" | head -1)
+          [ -z "$KIT" ] && { echo "::error::AgoraRtcKit.xcframework not in the SDK"; find /tmp/agora -maxdepth 4; exit 1; }
+          echo "kit=$KIT" >> $GITHUB_OUTPUT
+          LIBS=$(dirname "$KIT")
+          echo "libs=$LIBS" >> $GITHUB_OUTPUT
+          ls "$LIBS"
+          # the device slice of every framework: link / embed
+          : > /tmp/agora/slices.txt
+          for x in "$LIBS"/*.xcframework; do
+            n=$(basename "$x" .xcframework)
+            s=$(find "$x" -maxdepth 1 -type d -name "ios-arm64*" ! -name "*simulator*" | head -1)
+            [ -z "$s" ] && continue
+            f="$s/$n.framework"
+            [ -d "$f" ] || continue
+            kind=static
+            file "$f/$n" | grep -q "dynamically linked" && kind=dynamic
+            echo "$n $kind $f" | tee -a /tmp/agora/slices.txt
+          done
+      - name: Check every Agora call against the SDK's header
+        env:
+          KIT: ${{ steps.sdk.outputs.kit }}
+        run: |
+          set -e
+          H=$(find "$KIT" -path "*ios-arm64*" ! -path "*simulator*" -name "AgoraRtcEngineKit.h" | head -1)
+          D=$(dirname "$H")
+          echo "headers: $D"; ls "$D"
+          miss=0
+          for sel in "sharedEngineWithConfig" "setAudioScenario" "setAudioProfile" "enableLocalAudio" \
+                     "muteLocalAudioStream" "muteAllRemoteAudioStreams" "muteRemoteAudioStream" \
+                     "adjustPlaybackSignalVolume" "enableAudioVolumeIndication" "setDefaultAudioRouteToSpeakerphone" \
+                     "setEnableSpeakerphone" "renewToken" "joinChannelByToken" "getSdkVersion" \
+                     "setAINSMode:(BOOL)" "setVoiceConversionPreset:" "setAudioEffectPreset:" "setLocalVoicePitch:" \
+                     "setLocalVoiceFormant:" "setLocalVoiceEqualizationOfBandFrequency:" "enableInEarMonitoring:(BOOL)enabled includeAudioFilters" \
+                     "didJoinChannel:" "reportAudioVolumeIndicationOfSpeakers" "tokenPrivilegeWillExpire" "connectionChangedToState" \
+                     "remoteAudioStats:" "networkQuality:"; do
+            if grep -rqF "$sel" "$D"; then echo "found  $sel"; else echo "::error::missing in the SDK: $sel"; miss=1; fi
+          done
+          grep -rn "setAINSMode\|enableInEarMonitoring\|setLocalVoiceFormant\|setVoiceConversionPreset" "$D" | head -12
+          grep -rn "Monster\|DarthVader\|MONSTER\|DARTH_VADER\|AgoraAudioScenarioChatRoom\|EarMonitoringFilterBuiltIn\|EarMonitoringFilterNoise" "$D" | head -12
+          grep -rn "networkTransportDelay\|jitterBufferDelay\|audioLossRate" "$D" | head -6
+          exit $miss
+      - name: Cache godot-cpp
+        id: gcpp
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-cpp
+          key: godot-cpp-4.5-ios-arm64-release-v1
       - name: Build godot-cpp for iOS
+        if: steps.gcpp.outputs.cache-hit != 'true'
         run: |
           set -e
           pip3 install --break-system-packages scons || pip3 install scons
@@ -68,9 +118,6 @@ jobs:
           scons platform=ios arch=arm64 target=template_release ios_simulator=no -j4
           ls bin
       - name: Build nfvoice.framework
-        env:
-          FW_DIR: ${{ steps.sdk.outputs.dir }}
-          GME_LINK: ${{ steps.sdk.outputs.link }}
         run: |
           set -e
           OUT=/tmp/out/nfvoice.framework
@@ -78,16 +125,22 @@ jobs:
           GCPP=/tmp/godot-cpp
           LIB=$(ls $GCPP/bin/libgodot-cpp.ios.template_release.arm64*.a | head -1)
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          FDIRS=""; LINK=""
+          while read n kind f; do
+            FDIRS="$FDIRS -F$(dirname "$f")"
+            if [ "$n" = "AgoraRtcKit" ] || [ "$kind" = "static" ]; then LINK="$LINK -framework $n"; fi
+          done < /tmp/agora/slices.txt
+          echo "link: $FDIRS $LINK"
           xcrun -sdk iphoneos clang++ -arch arm64 -miphoneos-version-min=14.0 -isysroot "$SDK" \
             -std=c++17 -fobjc-arc -O2 -fvisibility=hidden -dynamiclib \
             -I $GCPP/include -I $GCPP/gen/include -I $GCPP/gdextension \
-            -F "$FW_DIR" -I "$FW_DIR" \
+            $FDIRS \
             native/nfvoice/src/register_types.cpp native/nfvoice/src/nf_voice.mm \
-            "$LIB" $GME_LINK \
+            "$LIB" $LINK \
             -framework Foundation -framework UIKit -framework AVFoundation -framework AudioToolbox \
-            -framework CoreAudio -framework CoreMedia -framework CoreTelephony -framework SystemConfiguration \
-            -framework Security -framework CFNetwork -framework Accelerate \
-            -lz -lresolv -lsqlite3 -liconv \
+            -framework CoreAudio -framework CoreMedia -framework SystemConfiguration -framework Security \
+            -framework CoreTelephony -framework Accelerate -framework Network \
+            -lc++ -lz -lresolv \
             -install_name @rpath/nfvoice.framework/nfvoice \
             -Wl,-rpath,@executable_path/Frameworks -Wl,-rpath,@loader_path/Frameworks \
             -o $OUT/nfvoice
@@ -99,8 +152,8 @@ jobs:
           <key>CFBundleIdentifier</key><string>com.rashid.nightfall.nfvoice</string>
           <key>CFBundleName</key><string>nfvoice</string>
           <key>CFBundlePackageType</key><string>FMWK</string>
-          <key>CFBundleShortVersionString</key><string>1.0</string>
-          <key>CFBundleVersion</key><string>1</string>
+          <key>CFBundleShortVersionString</key><string>2.0</string>
+          <key>CFBundleVersion</key><string>2</string>
           <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
           <key>MinimumOSVersion</key><string>14.0</string>
           </dict></plist>
@@ -110,22 +163,23 @@ jobs:
           nm -gU $OUT/nfvoice | grep nfvoice_init
           rm -rf addons/nfvoice/bin && mkdir -p addons/nfvoice/bin
           xcodebuild -create-xcframework -framework $OUT -output addons/nfvoice/bin/nfvoice.xcframework
-      - name: Embed the dynamic GME frameworks
-        env:
-          FW_DIR: ${{ steps.sdk.outputs.dir }}
-          DYNS: ${{ steps.sdk.outputs.dyns }}
-        run: |
-          for n in $DYNS; do
-            src=$(grep "^$n=" /tmp/gme_dyn.txt | head -1 | cut -d= -f2-)
-            cp -R "$src" addons/nfvoice/bin/
-            rm -rf "addons/nfvoice/bin/$n.framework/Headers" "addons/nfvoice/bin/$n.framework/Modules"
-          done
-          ls addons/nfvoice/bin
-      - name: Write the .gdextension and commit
-        env:
-          DYNS: ${{ steps.sdk.outputs.dyns }}
+      - name: Embed Agora's dynamic frameworks
         run: |
           set -e
+          : > /tmp/dyns.txt
+          while read n kind f; do
+            [ "$kind" = "dynamic" ] || continue
+            cp -R "$f" addons/nfvoice/bin/
+            rm -rf "addons/nfvoice/bin/$n.framework/Headers" "addons/nfvoice/bin/$n.framework/Modules" "addons/nfvoice/bin/$n.framework/PrivateHeaders"
+            echo "$n" >> /tmp/dyns.txt
+          done < /tmp/agora/slices.txt
+          ls addons/nfvoice/bin
+          du -sh addons/nfvoice/bin
+      - name: Write the .gdextension and commit
+        run: |
+          set -e
+          D=""
+          for n in $(cat /tmp/dyns.txt); do D="$D${D:+, }\"res://addons/nfvoice/bin/$n.framework\": \"\""; done
           {
             echo '[configuration]'
             echo 'entry_symbol = "nfvoice_init"'
@@ -134,18 +188,15 @@ jobs:
             echo '[libraries]'
             echo 'ios.release = "res://addons/nfvoice/bin/nfvoice.xcframework"'
             echo 'ios.debug = "res://addons/nfvoice/bin/nfvoice.xcframework"'
-            if [ -n "$(echo $DYNS)" ]; then
-              D=""
-              for n in $DYNS; do D="$D${D:+, }\"res://addons/nfvoice/bin/$n.framework\": \"\""; done
-              echo ''
-              echo '[dependencies]'
-              echo "ios.release = {$D}"
-              echo "ios.debug = {$D}"
-            fi
+            echo ''
+            echo '[dependencies]'
+            echo "ios.release = {$D}"
+            echo "ios.debug = {$D}"
           } > addons/nfvoice/nfvoice.gdextension
           cat addons/nfvoice/nfvoice.gdextension
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -f addons/nfvoice
+          git add -A -f addons/nfvoice
           git commit -m "Voice plugin built from ${GITHUB_SHA::7} [skip ci]" || exit 0
+          git pull --rebase
           git push
