@@ -32,6 +32,9 @@ public:
 	Array pop_events();
 	int mic_permission();
 	void request_mic();
+	int mic_test(double seconds);
+	double mic_test_level();
+	void mic_test_stop();
 	String version();
 };
 

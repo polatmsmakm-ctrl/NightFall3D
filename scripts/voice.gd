@@ -40,6 +40,10 @@ var level := 0.0       # my own mic level, 0..1 (the ring on the mic button)
 var quality := 0       # Agora's network quality of my link: 0 unknown, 1 excellent .. 6 down
 var delay_ms := -1     # how late the others' voices arrive (network + jitter buffer), averaged
 var note := ""
+var test_phase := ""   # «Test mic»: "" / ask / rec / play / live (in a channel: my level as the others get it) / denied
+var test_level := 0.0
+var _test_t := 0.0
+var _test_mic_was := false
 
 var _rtc: Object = null
 var _room := ""        # the Agora channel I am in (or joining)
@@ -175,9 +179,97 @@ func status_text() -> String:
 	if delay_ms >= 0: t += "   ·   Voice delay: %d ms" % delay_ms
 	return t
 
+# ---------------------------------------------------------------- «Test mic»
+
+## Settings → «Test mic». Outside a voice channel: 4 s recorded and played back on the loudspeaker.
+## In a channel (lobby or round): the mic opens for 6 s and the bar shows my voice as Agora sends it.
+func start_mic_test() -> void:
+	if not available(): return
+	if test_phase in ["rec", "play", "live", "ask"]:
+		stop_mic_test(); return
+	var p := int(_rtc.mic_permission())
+	if p == 1:
+		test_phase = "denied"; return
+	if p == 0:
+		test_phase = "ask"
+		_rtc.request_mic()
+		return
+	if state == "in":
+		_test_mic_was = mic
+		if not mic: _set_mic(true)
+		test_phase = "live"; _test_t = 6.0
+		return
+	if int(_rtc.mic_test(4.0)) == 0: test_phase = "rec"
+	else: test_phase = "denied"
+
+func stop_mic_test() -> void:
+	if test_phase == "live":
+		if not _test_mic_was and mic: _set_mic(false)
+	elif test_phase in ["rec", "play"]:
+		_rtc.mic_test_stop()
+	test_phase = ""
+	test_level = 0.0
+
+func test_text() -> String:
+	match test_phase:
+		"ask": return "Allow the microphone…"
+		"rec": return "Recording — say something…"
+		"play": return "Playing it back…"
+		"live": return "Speak — this is what the others get (%d s)" % ceili(_test_t)
+		"denied": return "Mic blocked: allow NightFall in iPhone Settings > Privacy > Microphone"
+	return "Test mic"
+
+func _step_test(dt: float) -> void:
+	if test_phase in ["rec", "play"]:
+		test_level = lerpf(test_level, float(_rtc.mic_test_level()), 0.5)
+	elif test_phase == "live":
+		test_level = level
+		_test_t -= dt
+		if _test_t <= 0.0 or state != "in": stop_mic_test()
+
+## The Settings row: the button and a level bar that moves with the voice.
+func mic_test_row() -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var b := Button.new()
+	b.custom_minimum_size.y = 46
+	b.text = test_text()
+	b.pressed.connect(start_mic_test)
+	NFUI.dress(b, "mic")
+	v.add_child(b)
+	var m := MicMeter.new()
+	m.button = b
+	v.add_child(m)
+	m.tree_exiting.connect(func() -> void: if test_phase != "": stop_mic_test())
+	return v
+
+class MicMeter extends Control:
+	var button: Button
+	func _init() -> void:
+		custom_minimum_size = Vector2(0, 16)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func _process(_dt: float) -> void:
+		var vc = Engine.get_main_loop().root.get_node_or_null("Voice")
+		if vc == null: return
+		if button and button.text != vc.test_text(): button.text = vc.test_text()
+		queue_redraw()
+	func _draw() -> void:
+		var vc = Engine.get_main_loop().root.get_node_or_null("Voice")
+		var lv: float = vc.test_level if vc else 0.0
+		var r := Rect2(Vector2.ZERO, size)
+		draw_rect(r, Color(0.04, 0.03, 0.035, 0.9))
+		var n := 24
+		var gap := 3.0
+		var w := (size.x - gap * (n - 1)) / n
+		for i in n:
+			var on := float(i) / n < lv
+			var col := Color(0.3, 0.9, 0.45) if i < n * 0.65 else (Color(0.95, 0.8, 0.3) if i < n * 0.88 else Color(0.95, 0.3, 0.25))
+			draw_rect(Rect2(i * (w + gap), 2, w, size.y - 4), col if on else Color(col, 0.13))
+
 # ---------------------------------------------------------------- the channel
 
 func _process(dt: float) -> void:
+	if test_phase != "" and available(): _step_test(dt)
 	for n in talking.keys():
 		talking[n] = float(talking[n]) - dt
 		if float(talking[n]) <= 0.0: talking.erase(n)
@@ -242,6 +334,7 @@ func _got_token(m: Dictionary) -> void:
 		_rtc.renew(tok) # Agora said the old one runs out
 		return
 	if state != "token" or _want == "" or str(m.get("ch", "")) != _want: return
+	if test_phase in ["rec", "play"]: stop_mic_test()
 	var r := int(_rtc.init(str(m.get("app", ""))))
 	if r != 0:
 		state = "error"; note = "Voice chat could not start (%d)" % r; _retry = 10.0
@@ -281,7 +374,9 @@ func _leave() -> void:
 func _apply_mutes() -> void:
 	var me_killer := my_role() == "killer"
 	var want := {}
-	for p in Net.room.get("players", []):
+	# in the lobby everyone (the killer too) hears everyone: «Team» only counts once the round starts
+	var in_round := str(Net.room.get("state", "")) == "game"
+	for p in (Net.room.get("players", []) if in_round else []):
 		var n := str(p.get("name", ""))
 		if n == Net.username or n == "": continue
 		var them_killer := str(p.get("role", "")) == "killer"
@@ -309,6 +404,11 @@ func _name_of(u: int) -> String:
 func _on_event(e: Dictionary) -> void:
 	match str(e.get("type", "")):
 		"perm": # iOS answered the mic prompt
+			if test_phase == "ask":
+				test_phase = ""
+				if int(e.get("granted", 0)) == 1: start_mic_test()
+				else: test_phase = "denied"
+				return
 			if int(e.get("granted", 0)) == 1:
 				if state == "in" or state == "denied":
 					state = "in"; note = ""
@@ -356,6 +456,11 @@ func _on_event(e: Dictionary) -> void:
 				var s2 := 0
 				for k in _delays: s2 += int(_delays[k])
 				delay_ms = int(round(float(s2) / _delays.size()))
+		"test":
+			var ph := str(e.get("phase", ""))
+			if test_phase in ["rec", "play"]:
+				test_phase = "" if ph == "done" else ph
+				if ph == "done": test_level = 0.0
 		"user_off":
 			_delays.erase(int(e.get("uid", 0)))
 
@@ -483,7 +588,9 @@ func _refresh() -> void:
 	var t := ""
 	if not who.is_empty(): t = "Talking: " + ", ".join(who)
 	if note != "": t = note if t == "" else t + "\n" + note
-	if team_only and not killer: t = "Team only — the killer can't hear you" + ("\n" + t if t != "" else "")
+	if team_only and not killer:
+		var tl := "Team only — the killer can't hear you" if str(Net.room.get("state", "")) == "game" else "Team starts with the round — in the lobby everyone hears everyone"
+		t = tl + ("\n" + t if t != "" else "")
 	_talk_l.text = t
 	_talk_l.position = Vector2(vp.x - ins.y - 150.0 - 12.0 - cw - maxf(w, 300.0), 78.0)
 	_talk_l.size = Vector2(maxf(w, 300.0), 60.0)

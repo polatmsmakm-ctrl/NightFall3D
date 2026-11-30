@@ -545,6 +545,7 @@ func _voice_rows(v: Control) -> void:
 		nr.text = "Noise reduction: %s" % Voice.ains_name())
 	NFUI.dress(nr, "mic")
 	v.add_child(nr)
+	v.add_child(Voice.mic_test_row())
 	var st := Label.new()
 	st.text = Voice.status_text()
 	st.add_theme_font_size_override("font_size", 14)

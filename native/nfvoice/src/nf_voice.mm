@@ -304,6 +304,92 @@ void NFVoiceRTC::request_mic() {
 	}];
 }
 
+// ------------------------------------------------------------------ «Test mic» (Settings)
+// Outside a voice channel: record a few seconds with the phone's voice processing (echo cancelled,
+// like a call), then play them back on the loudspeaker. Levels are read while it records and plays.
+// The audio session is put back the way it was afterwards.
+static AVAudioRecorder *g_rec = nil;
+static AVAudioPlayer *g_play = nil;
+static NSString *g_old_cat = nil;
+static AVAudioSessionCategoryOptions g_old_opt = 0;
+static NSString *g_old_mode = nil;
+static int g_test_id = 0;
+
+static void test_restore() {
+	if (g_old_cat == nil) return;
+	AVAudioSession *s = [AVAudioSession sharedInstance];
+	NSError *err = nil;
+	[s setCategory:g_old_cat mode:(g_old_mode ?: AVAudioSessionModeDefault) options:g_old_opt error:&err];
+	[s setActive:YES error:&err];
+	g_old_cat = nil;
+}
+
+int NFVoiceRTC::mic_test(double seconds) {
+	mic_test_stop();
+	if ([[AVAudioSession sharedInstance] recordPermission] != AVAudioSessionRecordPermissionGranted) return -1;
+	AVAudioSession *s = [AVAudioSession sharedInstance];
+	g_old_cat = s.category;
+	g_old_opt = s.categoryOptions;
+	g_old_mode = s.mode;
+	NSError *err = nil;
+	[s setCategory:AVAudioSessionCategoryPlayAndRecord
+			  mode:AVAudioSessionModeVoiceChat
+		   options:(AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetooth |
+						   AVAudioSessionCategoryOptionMixWithOthers)
+			 error:&err];
+	[s setActive:YES error:&err];
+	NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"nf_mictest.m4a"]];
+	NSDictionary *set = @{
+		AVFormatIDKey : @(kAudioFormatMPEG4AAC),
+		AVSampleRateKey : @48000.0,
+		AVNumberOfChannelsKey : @1,
+		AVEncoderAudioQualityKey : @(AVAudioQualityHigh),
+	};
+	g_rec = [[AVAudioRecorder alloc] initWithURL:url settings:set error:&err];
+	if (g_rec == nil) { test_restore(); return -2; }
+	g_rec.meteringEnabled = YES;
+	if (![g_rec recordForDuration:seconds]) { g_rec = nil; test_restore(); return -3; }
+	int tid = ++g_test_id;
+	push_event(@"test", @{ @"phase" : @"rec" });
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seconds + 0.15) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		if (tid != g_test_id) return;
+		[g_rec stop];
+		NSError *e2 = nil;
+		g_play = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:&e2];
+		g_rec = nil;
+		if (g_play == nil) { test_restore(); push_event(@"test", @{ @"phase" : @"done" }); return; }
+		g_play.meteringEnabled = YES;
+		g_play.volume = 1.0;
+		[g_play play];
+		push_event(@"test", @{ @"phase" : @"play" });
+		double len = g_play.duration;
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((len + 0.2) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			if (tid != g_test_id) return;
+			[g_play stop];
+			g_play = nil;
+			test_restore();
+			push_event(@"test", @{ @"phase" : @"done" });
+		});
+	});
+	return 0;
+}
+
+// 0..1 from the recorder's (or the player's) average power in dB
+double NFVoiceRTC::mic_test_level() {
+	float db = -160.0f;
+	if (g_rec != nil) { [g_rec updateMeters]; db = [g_rec averagePowerForChannel:0]; }
+	else if (g_play != nil) { [g_play updateMeters]; db = [g_play averagePowerForChannel:0]; }
+	double v = (db + 50.0) / 50.0;
+	return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+}
+
+void NFVoiceRTC::mic_test_stop() {
+	g_test_id++;
+	if (g_rec != nil) { [g_rec stop]; g_rec = nil; }
+	if (g_play != nil) { [g_play stop]; g_play = nil; }
+	test_restore();
+}
+
 String NFVoiceRTC::version() {
 	NSString *v = [AgoraRtcEngineKit getSdkVersion];
 	return v ? String::utf8([v UTF8String]) : String();
@@ -324,5 +410,8 @@ void NFVoiceRTC::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("pop_events"), &NFVoiceRTC::pop_events);
 	ClassDB::bind_method(D_METHOD("mic_permission"), &NFVoiceRTC::mic_permission);
 	ClassDB::bind_method(D_METHOD("request_mic"), &NFVoiceRTC::request_mic);
+	ClassDB::bind_method(D_METHOD("mic_test", "seconds"), &NFVoiceRTC::mic_test);
+	ClassDB::bind_method(D_METHOD("mic_test_level"), &NFVoiceRTC::mic_test_level);
+	ClassDB::bind_method(D_METHOD("mic_test_stop"), &NFVoiceRTC::mic_test_stop);
 	ClassDB::bind_method(D_METHOD("version"), &NFVoiceRTC::version);
 }

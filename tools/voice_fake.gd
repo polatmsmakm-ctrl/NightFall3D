@@ -18,6 +18,10 @@ func pop_events():
 	var e = events; events = []; return e
 func mic_permission(): return perm
 func request_mic(): calls.append(["ask"]); events.append({"type": "perm", "granted": 1})
+var test_lv := 0.0
+func mic_test(sec): calls.append(["test", sec]); events.append({"type": "test", "phase": "rec"}); return 0
+func mic_test_level(): return test_lv
+func mic_test_stop(): calls.append(["test_stop"])
 func version(): return "fake"
 func last(kind: String):
 	for i in range(calls.size() - 1, -1, -1):

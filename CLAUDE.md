@@ -1690,34 +1690,40 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
   held on the suit's head bone) under a clear glass dome with a collar ring, so the players know each
   other.
 
-## Voice chat (`scripts/voice.gd` autoload `Voice`, `native/nfvoice`; Tencent Cloud GME)
-- **The owner's rules**: everyone in the room hears everyone (killer included), in the lobby and the
-  round; a survivor can switch to «Team» (only survivors hear them, and they hear only survivors) and
-  back to «All». The killer is always heard by everyone.
-- **How**: GME range voice. One GME room per online room (`"nf" + code`); survivors are team 1, the
-  killer team 2 (`set_team` follows the role); everyone stands at (0,0,0) with a 100 km range
-  (`tick_position`), so WORLD mode = everyone, TEAM mode = survivors only. OpenIDs are
-  `Voice.oid(username)` (FNV-1a + 100000), so no server change and no extra message.
-- **Native**: `native/nfvoice/src` is a godot-cpp GDExtension (`NFVoiceGME`, Objective-C++ against
-  `GMESDK/TMGEngine.h`). `.github/workflows/voice-plugin.yml` (run by hand) builds godot-cpp 4.5 for
-  iOS, links the extension with the GME SDK from `native/gme/` into a dynamic `nfvoice.framework`,
-  wraps it as `addons/nfvoice/bin/nfvoice.xcframework`, writes `addons/nfvoice/nfvoice.gdextension`
-  and commits them. `native/` has a `.gdignore`. The audio session is put in Play-and-Record with
-  DefaultToSpeaker + Bluetooth + MixWithOthers whenever the mic or speaker changes.
-- **Keys**: the GitHub secrets `GME_APPID` / `GME_KEY` are written to `scripts/voice_keys.gd` by
-  `build-ipa.yml` (gitignored). No keys or no extension = no voice UI at all.
-- **On screen**: «Mic» / «Team|All» pills left of Settings (`Gfx.in_ui` covers them), «Talking: …»
-  under them; Settings has «Voice chat: On/Off» and «Voice volume» (0-200%). The mic starts off on
-  every join; the first tap asks iOS for the mic.
-- `tools/voice.tscn` tests it with a fake GME (`tools/voice_fake.gd`). Nothing can be heard off the
-  iPhone. IPA parts are now named `Nightfall-<run>.ipa.partaa…` so a browser never renames them.
-- **Built**: the plugin workflow ran on CI and committed `addons/nfvoice` (nfvoice.xcframework + the four
-  dynamic GME helper frameworks as `[dependencies]`; GMESDK itself is static and linked in, plus
-  `libiconv`). Tencent's GME iOS SDK 2.9.15 is downloaded by the workflow from Tencent's public link.
-  On desktop and in the headless tests Godot prints "No GDExtension library found … linux": harmless.
-- **The owner's GME app**: «NightFall», AppID 1500000451, billed by minutes (free under 10,000 a month;
-  the 5,000 PCU plan refused it: it is only for PCU-billed apps). No card on the account. The key is
-  only in the GitHub secret `GME_KEY` and in his Tencent console.
+## Voice chat (`scripts/voice.gd` autoload `Voice`, `native/nfvoice`; Agora, since 30 Nov)
+- **GME is gone.** The owner wanted voice like HelloTalk's voice rooms (natural, clear, low delay), compared
+  Agora and Tencent TRTC, and chose **Agora**. His Agora project «NightFall» is in Secure mode (App ID +
+  App Certificate). **The certificate is a secret: it lives only in Render's environment (`AGORA_CERT`)
+  and his Agora console. Never copy, read out or type it.** Render also needs `AGORA_APPID`.
+- **The rules**: everyone in the room hears everyone (killer included), in the lobby and the round; a
+  survivor can switch to «Team» (only survivors hear them and they hear only survivors); the killer is
+  always heard by everyone else. One Agora channel per room: `"nf" + code`.
+- **Tokens** (`server/agora.js`, `vtok` in `server.js`): the phone sends `{t:"vtok"}`; the server answers
+  `{t:"vtok", app, ch, uid, tok}` (AccessToken2, 6 h, publisher) or `{t:"vtok", err:"off"}` without the
+  env keys. The builder is written out in `agora.js` (no npm dependency: the lock file stays as it is);
+  `voice-plugin.yml` compares it byte for byte with Agora's own `agora-token` package before building.
+  uid = FNV-1a 32 of the lowercase username (`agora.uidOf` = `Voice.uid`). Agora's "token will expire"
+  → a new `vtok` → `renew`.
+- **Team**: `{t:"vteam", on}` → the room list carries `vt` per player; each phone mutes the voices it
+  must not play (`Voice._apply_mutes`: the killer mutes Team survivors, a Team survivor mutes the killer).
+- **Audio** (`nf_voice.mm`): live-broadcasting profile, everyone a broadcaster, audio scenario
+  **ChatRoom** (hardware AEC / AGC while the mic is open, media volume while it is shut), audio profile
+  Default (48 kHz full-band voice), **AI noise suppression** (`setAINSMode`; «Noise reduction» in
+  Settings: Low delay (mode 2, default) / Balanced / Strong / Off). The mic is not captured until it is
+  switched on (`enableLocalAudio`). No effect on anyone's voice except the killer's optional one.
+- **Killer voice** (`set_fx`, off by default, only while I am the killer with the mic open): Deep (pitch
+  0.84, formant -0.22, low EQ), Heavy (pitch 0.72, formant -0.45), Beast (Agora's Monster preset), Demon
+  (its Darth-Vader-like preset + low EQ). «Hear myself» is Agora's in-ear monitoring (earphones only).
+- **On screen**: three round buttons left of Chat — **Mic** (green ring with my live level when on,
+  struck-through when off, red when blocked), **Sound** (hear the others / Muted), **Team / All**
+  (survivors) — and «Talking: …» under them. Settings shows the link quality and the voice delay
+  (network + jitter buffer, `Voice.status_text`).
+- **Native**: `NFVoiceRTC` (godot-cpp, Objective-C++ against `AgoraRtcKit`). `voice-plugin.yml` downloads
+  Agora's iOS voice SDK (newest of 4.6.x / 4.5.x, else the Swift package's zips), checks every call in
+  `nf_voice.mm` against the header (fails if one is missing), links AgoraRtcKit, embeds every dynamic
+  framework of the SDK as a `[dependencies]` entry, commits `addons/nfvoice`. The effect setters are
+  called by selector at run time.
+- `tools/voice.tscn` tests it with `tools/voice_fake.gd`; `node server/test.js` the token and `vteam`.
 
 ## Text chat (`scripts/chat.gd`, autoload `Chat`)
 - In an online room (lobby and round): a «Chat» pill left of Settings (the voice pills move left of it),
@@ -1779,14 +1785,3 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
   it wobbling (`r_wob`, seen on every phone), flames follow the thrust (`_motion` works the push out
   from the motion on every phone), the chase camera lags under thrust, a G-meter for the crew and a
   fuel gauge for the pilot, and the pad rocket **pitches over** downrange as it climbs.
-
-## The killer's voice changer (29 Nov, night)
-- «Killer voice» in Settings (under the voice rows): Off / Deep / Heavy / Beast / Demon =
-  GME's real-time `SetVoiceType` 0 / 2 Uncle / 4 Fatty / 8 Animal / 5 Heavy metal (`Voice.KILLER_VOICES`,
-  saved as `killer_voice` in `user://voice.cfg`, off by default). Applied by `Voice._process` only while
-  I am in the voice room as the killer (a survivor's is always 0), re-applied after the mic opens (`_fx`).
-  «Hear myself (test the voice)» turns on GME's loop-back while the mic is open (`hear_me`, `set_loopback`).
-- Native: `NFVoiceGME.set_voice_type` / `set_loopback` look the selectors up at run time
-  (`GetAudioEffectCtrl` → `SetVoiceType:` or `setVoiceType:`; `GetAudioCtrl` → `EnableLoopBack:`), so a
-  header that spells them differently costs the effect, not the build. Needs `libgmesoundtouch` (linked).
-  Nothing goes through our server. `tools/voice.tscn` checks it with the fake GME.

@@ -52,10 +52,14 @@ func _ready() -> void:
 	ok(f.last("listen")[1] == false and Voice._spk_b.slash and Voice._spk_b.label == "Muted", "the sound button mutes everyone")
 	Voice.toggle_listen()
 	ok(f.last("listen")[1] == true, "and back")
-	# Team: I mute the killer on my phone and tell the room
+	# Team in the lobby: told to the room, but everyone still hears everyone until the round
 	Voice.toggle_team()
 	await frames()
 	ok(Voice.team_only and sent("vteam") != null and sent("vteam").on == true, "Team: the room is told")
+	ok(f.count("mute") == 0, "in the lobby the killer is still heard (and hears me)")
+	ok(Voice._talk_l.text.find("lobby everyone hears everyone") >= 0, "the screen says Team starts with the round")
+	Net.room["state"] = "game"
+	await frames()
 	ok(f.last("mute") != null and f.last("mute")[1] == Voice.uid("Badr") and f.last("mute")[2] == true, "a Team survivor does not hear the killer")
 	ok(Voice._talk_l.text.find("killer can't hear") >= 0, "the screen says the killer can't hear")
 	Voice.toggle_team()
@@ -109,6 +113,21 @@ func _ready() -> void:
 	Voice.set_ains(1)
 	ok(f.last("ains")[1] == 0 and Voice.ains_name() == "Balanced", "noise reduction can be changed live")
 	Voice.set_ains(0)
+	# «Test mic» in a channel: the mic opens for a moment and the bar shows my level, then shuts again
+	Voice._set_mic(false)
+	Voice.start_mic_test()
+	ok(Voice.test_phase == "live" and Voice.mic, "test mic in a channel: the mic opens")
+	f.events.append({"type": "vol", "list": [[0, 150, 1]]})
+	await frames()
+	ok(Voice.test_level > 0.3, "the test bar moves with my voice")
+	ok(Voice.test_text().find("what the others get") >= 0, "and says so")
+	Voice.start_mic_test()
+	ok(Voice.test_phase == "" and not Voice.mic, "tapping again ends it and shuts the mic it opened")
+	var row := Voice.mic_test_row()
+	add_child(row)
+	await frames()
+	ok(row.get_child(0) is Button and (row.get_child(0) as Button).text == "Test mic", "the Settings row")
+	row.queue_free()
 	# a server without the Agora keys
 	Net.room = {}
 	await frames()
@@ -119,6 +138,19 @@ func _ready() -> void:
 	Net.message.emit({"t": "vtok", "err": "off"})
 	await frames()
 	ok(Voice.state == "error" and Voice.note.find("off on the server") >= 0, "a server with no keys: says voice is off")
+	# «Test mic» outside a channel: record, play back, done
+	Voice.start_mic_test()
+	await frames()
+	ok(f.last("test") != null and Voice.test_phase == "rec", "test mic out of a channel: records")
+	f.test_lv = 0.8
+	await frames(6)
+	ok(Voice.test_level > 0.4, "the bar follows the recording")
+	f.events.append({"type": "test", "phase": "play"})
+	await frames()
+	ok(Voice.test_phase == "play" and Voice.test_text().find("back") >= 0, "then plays it back")
+	f.events.append({"type": "test", "phase": "done"})
+	await frames()
+	ok(Voice.test_phase == "" and Voice.test_text() == "Test mic", "and is done")
 	Net.room = {}
 	await frames()
 	ok(Voice.uid("Badr") == Voice.uid("badr") and Voice.uid("Rashid") > 0, "uids from the name")
