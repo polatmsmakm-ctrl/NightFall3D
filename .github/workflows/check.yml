@@ -152,4 +152,5 @@ jobs:
           mkdir out && cp -r shots all.log out/ 2>/dev/null || true
           cd out && git init -q -b check-shots && git add -A
           git -c user.name=check -c user.email=check@users.noreply.github.com commit -qm "check of ${GITHUB_SHA}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" check-shots
+          BR=check-shots; [ -n "${{ github.event.inputs.shotlist }}" ] && BR=check-shots-list # a chosen list is not overwritten by the next push's full set
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:$BR
