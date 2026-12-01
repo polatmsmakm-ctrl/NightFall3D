@@ -479,11 +479,18 @@ func quiet(seconds: float) -> void:
 	_quiet = maxf(_quiet, seconds)
 	_t = 0.0; _frames = 0; _bad = 0
 
+var _lt := 0.0
+var _lf := 0
+
 func _process(dt: float) -> void:
 	if _exit_armed > 0.0:
 		_exit_armed -= dt
 		if _exit_armed <= 0.0: _exit_label()
 	_t += dt; _frames += 1
+	_lt += dt; _lf += 1
+	if _lt >= 0.5: # the corner line always moves, even while the governor looks away (loading, a benchmark)
+		_hud.text = _perf_text(_lt / float(_lf))
+		_lt = 0.0; _lf = 0
 	if _warm > 0.0 or _quiet > 0.0:
 		_warm = maxf(_warm - dt, 0.0); _quiet = maxf(_quiet - dt, 0.0); _t = 0.0; _frames = 0
 		return
@@ -491,7 +498,6 @@ func _process(dt: float) -> void:
 	var avg := _t / float(_frames)
 	_t = 0.0; _frames = 0
 	last_avg_ms = avg * 1000.0
-	_hud.text = _perf_text(avg)
 	if menu_open: return
 	if pc: # the PC keeps what the player picked: only «Dynamic resolution» moves, and only the render size
 		if dynres: _dynres(avg)

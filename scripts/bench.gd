@@ -140,7 +140,7 @@ func _process(dt: float) -> void:
 			_status.text = "Benchmark: %s  (%d / %d)  %d / %d s   %d FPS" % [map, _i + 1, maps.size(), int(_t), int(secs), roundi(1.0 / maxf(dt, 1e-6))]
 			if _t >= secs:
 				var s: Dictionary = PERF.summary(_times, _gpu, _cpu)
-				var vs := get_tree().root.get_visible_rect().size
+				var vs := Vector2(DisplayServer.window_get_size()) # the real pixels the 3D is drawn at (the 2D is 1280x720 stretched)
 				var sc := Gfx.render_scale()
 				rows.append({"map": map, "ok": true, "avg": s.avg, "low1": s.low1, "min": s.min, "gpu": s.gpu, "cpu": s.cpu,
 					"frames": s.frames, "res": "%dx%d" % [roundi(vs.x * sc), roundi(vs.y * sc)]})

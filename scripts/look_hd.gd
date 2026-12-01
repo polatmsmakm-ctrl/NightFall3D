@@ -49,7 +49,7 @@ static func apply(env: Environment, kind: String) -> void:
 	env.sdfgi_cascades = 4
 	env.sdfgi_min_cell_size = 0.25
 	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
-	env.sdfgi_energy = 1.0 if kind == "day" else 0.4 # the night maps already carry a lot of flat ambient
+	env.sdfgi_energy = (0.7 if kind == "day" else 0.25) # the maps already carry a lot of flat ambient
 	env.sdfgi_normal_bias = 1.1
 	env.sdfgi_probe_bias = 1.1
 	# volumetric fog: shafts of light from the lamps, the headlights and the torches
@@ -92,11 +92,11 @@ static func soft_sun(l: DirectionalLight3D, _angle_deg := 0.6) -> void:
 	l.light_angular_distance = 0.0
 	l.shadow_bias = 0.12
 	l.shadow_normal_bias = 2.2
-	if Gfx.epic_shadows(): # the PC (Vulkan): real soft shadows that blur with distance from what casts them
-		l.light_angular_distance = 0.55
-		l.shadow_bias = 0.04
-		l.shadow_normal_bias = 1.2
-		l.shadow_blur = 1.4
+	if Gfx.epic_shadows(): # the PC: sharp-edged maps filtered soft (PCF ultra). No PCSS: on the owner's
+		# RTX 5070 it drew the beach as black-and-white blotches, the same acne the iPhone showed
+		l.shadow_bias = 0.1
+		l.shadow_normal_bias = 2.0
+		l.shadow_blur = 1.2
 
 ## A torch, the headlights, the camp fire: real shadows from a moving light.
 static func shadows_on(l: Light3D, need_fx := 1) -> void:
@@ -155,7 +155,7 @@ static func eye_dof(cam: Camera3D, focus := -1.0) -> void:
 	a.auto_exposure_scale = 0.35 # how much of the way it adapts: a little, never day out of night
 	a.auto_exposure_speed = 0.6
 	a.auto_exposure_min_sensitivity = 60.0
-	a.auto_exposure_max_sensitivity = 420.0
+	a.auto_exposure_max_sensitivity = 220.0 if Gfx.pc else 420.0 # (the PC's dark maps came out washed white)
 	var on := focus > 0.0 and Gfx.dof
 	a.dof_blur_far_enabled = on
 	if on:

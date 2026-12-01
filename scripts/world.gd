@@ -4361,6 +4361,9 @@ func _apply_quality() -> void:
 	var sh := mini(Gfx.eff_shadows(), 2)
 	env.glow_enabled = fx >= 1
 	NFLook.apply(env, look_kind())
+	# the PC's real-time GI breaks up wide open sand and regolith into dark blocks that move with the
+	# camera (seen on the owner's RTX 5070, as on the iPhone before): only where there are walls
+	if map_id in ["beach", "rubkhali", "moon"]: env.sdfgi_enabled = false
 	if map_id == "kuwait" and theme != "halloween": _kw_look()
 	if dust:
 		var da: int = [40, 90, 160][fx]
@@ -4415,7 +4418,9 @@ func _extreme_fog() -> void:
 			var li := l as Light3D
 			if li == moon: continue
 			li.set_meta("xf_e", li.light_volumetric_fog_energy)
-			li.light_volumetric_fog_energy = maxf(li.light_volumetric_fog_energy, 1.0) * 2.2
+			# a glow in the mist, not a white sun: on the owner's PC ×2.2 with the halo burnt every
+			# lamp near the camera to a white disc
+			li.light_volumetric_fog_energy = minf(maxf(li.light_volumetric_fog_energy, 0.6) * 1.15, 1.6)
 		xfog_on = true
 	var d := Gfx.xfog_density
 	var day := map_id == "rubkhali"
@@ -4430,7 +4435,7 @@ func _extreme_fog() -> void:
 	env.volumetric_fog_albedo = Color(0.86, 0.72, 0.52) if day else Color(0.58, 0.62, 0.7)
 	env.volumetric_fog_ambient_inject = 0.35 if day else 0.05 # a faint grey in the dark, black where nothing is lit
 	env.volumetric_fog_gi_inject = 0.35 if Gfx.epic() else 0.0
-	env.volumetric_fog_anisotropy = 0.62 # forward scattering: halos round every light you look toward
+	env.volumetric_fog_anisotropy = 0.3 # some forward scattering: halos round the lights, not a blinding disc
 	env.volumetric_fog_length = [48.0, 64.0, 80.0, 96.0][Gfx.xfog_q]
 	env.volumetric_fog_detail_spread = 1.6
 	env.volumetric_fog_temporal_reprojection_enabled = true
