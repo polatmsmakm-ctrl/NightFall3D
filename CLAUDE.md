@@ -1790,3 +1790,41 @@ through meteors with the killer's ship behind, and (stage 3) the endings — Ear
   it wobbling (`r_wob`, seen on every phone), flames follow the thrust (`_motion` works the push out
   from the motion on every phone), the chase camera lags under thrust, a G-meter for the crew and a
   fuel gauge for the pilot, and the pad rocket **pitches over** downrange as it climbs.
+
+## The PC version (branch `claude/pc`; the owner's RTX 5070, Ryzen 7, 32 GB)
+Everything below is gated on `Gfx.pc` (`OS.get_name() == "Windows"` or `NF_PC=1`): **the iPhone and
+iPad never run any of it.** `.github/workflows/build-pc.yml` exports the "Windows" preset on Linux
+(desktop texture formats only: S3TC/BPTC) and publishes `NightFall.exe` + the `.pck` split in 1900 MB
+parts + `join_pc_parts.bat` to the `pc-latest` release on every push to `claude/pc` (~35 min).
+- **Input** (`scripts/pad.gd`, autoload `Pad`): keyboard + mouse (captured while a round is live) and
+  the PS5 pad; `main._pc_input` / `_pc_action` turn them into the same `_press(id)` the touch buttons
+  use, so holds end on release. Key badges on the HUD buttons. The pad drives a pointer in menus.
+- **Graphics** (`graphics.gd` `_pc_rows`, `PRESETS[4]` Epic, first launch on Epic): every setting on
+  its own (FPS 60-240/unlimited, VSync, window mode, resolution, render scale to 150%, FSR2/TAA/SMAA,
+  dynamic resolution, GI (SDFGI), shadows to 8192 / 200 m, volumetric fog, volumetric light,
+  textures, AF, motion blur (`shaders/motion_blur.gdshader`), depth of field, view distance to 400 m,
+  character detail, particles). On the RTX 5070 run (1 Dec): **PCSS drew the beach as blotches and
+  SDFGI broke up sand and regolith** — both are off there now (`look_hd.soft_sun`, `world._apply_quality`).
+- **Extreme Fog Mode** (`world._extreme_fog`, `shaders/xfog.gdshader`): every map but the Moon,
+  volumetric + depth fog, drifting banks in a FogVolume, density and quality sliders; lamp halos are
+  capped at 1.6 (×2.2 burnt them white).
+- **Faces** (`tools/add_face.py`, `tools/rig/faces.json`, `scripts/face_mod.gd`): seven bones under the
+  head in every character file (`NF_LidL/R`, `NF_EyeL/R`, `NF_BrowL/R`, `NF_Jaw`; weights only, nothing
+  else in the files changed). The eye points were read off `tools/face_grid.py` renders and snapped
+  with `tools/face_refine.py`; `tools/face_pose.py` renders a face with the bones moved. The PC's
+  driver blinks (shut when dying, screwed up in pain), moves the eyes (to the camera when it is
+  close), raises the brows with fear (`rig` meta `fear` = danger) and breathes through the jaw.
+  `_head_mesh` (the Moon's own head under the dome) counts the face bones as the head.
+- **Animation**: `scripts/foot_ik.gd` (feet on slopes, kerbs and steps, hips drop, feet tilt), longer
+  clip blends, wider turns at speed, small steps when turning on the spot.
+- **Horror effects** (`scripts/horror_fx.gd`): bloody footprints, blood running down walls and hook
+  posts, moths at lamps, wind gusts (a `gust` uniform in the grass / foliage / palm shaders, 0 on the
+  phone), crates and barrels that shatter and pallets that burst into planks (local only).
+- **3D audio** (`scripts/audio_pc.gd`, «3D audio (PC)»): occlusion (low-pass + dB through walls), reverb
+  by place, steps by surface (the owner's files, pitch / filter only), Doppler on cars.
+- **Performance**: F3 overlay (`scripts/perf_pc.gd`), **benchmark** (`scripts/bench.gd`: Settings →
+  «Benchmark (PC)», `--bench` or `NF_BENCH=1`; every map 20 s, `user://bench.txt|csv`). First run on
+  the owner's PC (build 4, Epic + Extreme Fog): **93 FPS average** (79 Kuwait … 107 Empty Quarter),
+  GPU 7-12 ms.
+- Tests (all with `NF_PC=1`): `pc face feet horror audio_pc bench`; `shot40` (fog) and `shot41`
+  (faces, feet) for pictures — a chosen shot list goes to the `check-shots-list` branch.
