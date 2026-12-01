@@ -3503,6 +3503,7 @@ func set_blood_moon(on: bool) -> void:
 ## The player's «السطوع» on top of the map's own exposure.
 func _apply_look() -> void:
 	if env: env.tonemap_exposure = _exp_base * Gfx.brightness
+	if xfog_on: _extreme_fog() # the fog density slider, live
 
 # 0..1: the moon swells as it falls toward the map (drives the sky shader and the moonlight)
 func set_moon_near(v: float) -> void:
@@ -4337,6 +4338,7 @@ func look_kind() -> String:
 var ranged := 0
 func _apply_view_ranges() -> void:
 	var view := Gfx.view_dist()
+	if Gfx.xfog_active(map_id): view = minf(view, 150.0) # Extreme Fog: nothing past it can be seen, so it is not drawn
 	ranged = 0
 	for gi in find_children("*", "GeometryInstance3D", true, false):
 		var g := gi as GeometryInstance3D
@@ -4381,6 +4383,106 @@ func _apply_quality() -> void:
 		moon.directional_shadow_max_distance = 100.0 # the fog swallows anything further
 	if Gfx.epic(): # the PC: shadows twice as far again, and grass to the horizon of the fog
 		moon.directional_shadow_max_distance = 200.0
+	_extreme_fog()
+
+# ---------------------------------------------------------------- Extreme Fog Mode (the PC)
+## «Extreme Fog Mode» (Gfx.xfog, the PC only, every map but the Moon): the air itself is thick —
+## dense volumetric fog that every lamp, torch and headlight glows in, banks of mist rolling over
+## the ground (a FogVolume with a drifting noise shader, shaders/xfog.gdshader), and flat distance
+## fog past the volumetric range, so buildings, trees and people fade away within a few dozen metres.
+## It keeps the map's own fog colours (night blue, black when the power is cut, the desert's sand),
+## and everything it changes is put back when it is switched off.
+var xfog_on := false
+var xfog_vol: FogVolume
+var _xf_saved := {}
+
+func _extreme_fog() -> void:
+	if env == null: return
+	var want := Gfx.xfog_active(map_id)
+	if not want:
+		if xfog_on: _xfog_restore()
+		return
+	if not xfog_on:
+		_xf_saved = {"fog_base": fog_base, "fog_density": env.fog_density, "sky": env.fog_sky_affect,
+			"vol_on": env.volumetric_fog_enabled, "vol": env.volumetric_fog_density, "alb": env.volumetric_fog_albedo,
+			"amb": env.volumetric_fog_ambient_inject, "gi": env.volumetric_fog_gi_inject, "ani": env.volumetric_fog_anisotropy,
+			"len": env.volumetric_fog_length, "spread": env.volumetric_fog_detail_spread, "vbase": _vol_base,
+			"moon": moon.light_volumetric_fog_energy if moon else 0.0, "hd": env.fog_height_density}
+		for l in find_children("*", "Light3D", true, false): # every lamp throws a glow into the mist
+			var li := l as Light3D
+			if li == moon: continue
+			li.set_meta("xf_e", li.light_volumetric_fog_energy)
+			li.light_volumetric_fog_energy = maxf(li.light_volumetric_fog_energy, 1.0) * 2.2
+		xfog_on = true
+	var d := Gfx.xfog_density
+	var day := map_id == "rubkhali"
+	# flat fog for the distance: past the volumetric range things are gone
+	fog_base = float(_xf_saved.fog_base) * 0.25 + 0.024 * d
+	env.fog_density = fog_base
+	env.fog_sky_affect = 0.85 # the sky and the moon only show through as a glow
+	env.fog_height_density = 0.18
+	# the near air: thick, lit by the lamps and the moon, never a flat white sheet
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.042 * d
+	env.volumetric_fog_albedo = Color(0.86, 0.72, 0.52) if day else Color(0.58, 0.62, 0.7)
+	env.volumetric_fog_ambient_inject = 0.35 if day else 0.05 # a faint grey in the dark, black where nothing is lit
+	env.volumetric_fog_gi_inject = 0.35 if Gfx.epic() else 0.0
+	env.volumetric_fog_anisotropy = 0.62 # forward scattering: halos round every light you look toward
+	env.volumetric_fog_length = [48.0, 64.0, 80.0, 96.0][Gfx.xfog_q]
+	env.volumetric_fog_detail_spread = 1.6
+	env.volumetric_fog_temporal_reprojection_enabled = true
+	env.volumetric_fog_temporal_reprojection_amount = 0.85
+	_vol_base = env.volumetric_fog_density
+	if moon: moon.light_volumetric_fog_energy = 0.45 if not day else 0.9 # moonlit mist; the sun through the dust
+	# the banks rolling over the ground
+	if xfog_vol == null:
+		xfog_vol = FogVolume.new()
+		xfog_vol.name = "ExtremeFog"
+		xfog_vol.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+		xfog_vol.size = Vector3(SIZE + 120.0, 60.0, SIZE + 120.0)
+		var nt := NoiseTexture3D.new()
+		var fn := FastNoiseLite.new()
+		fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		fn.frequency = 0.06
+		fn.fractal_octaves = 3
+		fn.seed = layout_seed
+		nt.noise = fn
+		nt.width = 48; nt.height = 48; nt.depth = 48
+		nt.seamless = true
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://shaders/xfog.gdshader")
+		sm.set_shader_parameter("noise_tex", nt)
+		xfog_vol.material = sm
+		xfog_vol.position = Vector3(0.0, 24.0, 0.0)
+		add_child(xfog_vol)
+	var m := xfog_vol.material as ShaderMaterial
+	m.set_shader_parameter("density", 0.05 * d)
+	m.set_shader_parameter("ground_y", height(0.0, 0.0))
+	m.set_shader_parameter("albedo", env.volumetric_fog_albedo)
+	xfog_vol.visible = true
+	RenderingServer.environment_set_volumetric_fog_volume_size([96, 128, 160, 192][Gfx.xfog_q], [64, 96, 128, 160][Gfx.xfog_q])
+
+func _xfog_restore() -> void:
+	xfog_on = false
+	if xfog_vol: xfog_vol.visible = false
+	fog_base = float(_xf_saved.fog_base)
+	env.fog_density = float(_xf_saved.fog_density)
+	env.fog_sky_affect = float(_xf_saved.sky)
+	env.fog_height_density = float(_xf_saved.hd)
+	env.volumetric_fog_enabled = bool(_xf_saved.vol_on)
+	env.volumetric_fog_density = float(_xf_saved.vol)
+	env.volumetric_fog_albedo = _xf_saved.alb
+	env.volumetric_fog_ambient_inject = float(_xf_saved.amb)
+	env.volumetric_fog_gi_inject = float(_xf_saved.gi)
+	env.volumetric_fog_anisotropy = float(_xf_saved.ani)
+	env.volumetric_fog_length = float(_xf_saved.len)
+	env.volumetric_fog_detail_spread = float(_xf_saved.spread)
+	_vol_base = float(_xf_saved.vbase)
+	if moon: moon.light_volumetric_fog_energy = float(_xf_saved.moon)
+	for l in find_children("*", "Light3D", true, false):
+		if l.has_meta("xf_e"):
+			(l as Light3D).light_volumetric_fog_energy = float(l.get_meta("xf_e"))
+			l.remove_meta("xf_e")
 
 func _process(_dt: float) -> void:
 	var t := Time.get_ticks_msec() / 1000.0

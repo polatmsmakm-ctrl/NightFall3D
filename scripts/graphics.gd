@@ -47,6 +47,10 @@ var pc_scale := 3
 var pc_aa := 4      # Off, FXAA, SMAA, TAA, FSR 2
 var vsync := 1      # Off, On, Adaptive
 var windowed := false
+## «Extreme Fog Mode» (the PC only): thick volumetric fog on every map but the Moon.
+var xfog := true
+var xfog_density := 1.0 # 0.4 .. 2.0
+var xfog_q := 2         # Low, Medium, High, Ultra (the size of the fog's 3D grid and how far it reaches)
 const TIER := 5 # raise it to re-apply the strong-device defaults once on every phone
 const WEAK_TIER := 1 # the same for the older-phone defaults
 ## This launch is the last one on Forward+ before the lighter renderer takes over (the renderer only
@@ -139,6 +143,10 @@ func maxed() -> bool:
 func eff_shadows() -> int: return mini(shadows, rt_shadows)
 ## The PC's Epic effects: real-time global illumination (SDFGI), reflections everywhere, full-size occlusion.
 func epic() -> bool: return pc and engine_hd() and eff_effects() >= 3
+## Extreme Fog on this map: the PC, the high-end renderer, switched on, and never on the Moon.
+func xfog_active(map_id: String) -> bool:
+	return pc and xfog and engine_hd() and map_id != "moon"
+
 ## The PC's Epic shadows: 8K maps, soft shadows that blur with distance (PCSS, fine on Vulkan / D3D12).
 func epic_shadows() -> bool: return pc and engine_hd() and eff_shadows() >= 3
 ## «Bounce light» actually drawn: picked, on the high-end renderer, on a strong phone (or a computer),
@@ -350,6 +358,7 @@ func _load_pc(c: ConfigFile, ok: bool) -> void:
 		shadows = 3; effects = 3; aa = 2; scale_idx = 2
 		pc_fps = 0; pc_scale = 3; pc_aa = 4; vsync = 1; windowed = false
 		sharp_sh = true; eye = true; dof = true; water_ref = true; bounce = true; ao = true
+		xfog = true; xfog_density = 1.0; xfog_q = 2
 		if ok:
 			brightness = clampf(float(c.get_value("g", "bright", brightness)), 0.6, 1.6)
 			look_sens = clampf(float(c.get_value("g", "sens", look_sens)), 0.4, 2.0)
@@ -365,6 +374,9 @@ func _load_pc(c: ConfigFile, ok: bool) -> void:
 	pc_aa = clampi(c.get_value("g", "pc_aa", pc_aa), 0, 4)
 	vsync = clampi(c.get_value("g", "vsync", vsync), 0, 2)
 	windowed = bool(c.get_value("g", "windowed", windowed))
+	xfog = bool(c.get_value("g", "xfog", xfog))
+	xfog_density = clampf(float(c.get_value("g", "xfog_d", xfog_density)), 0.4, 2.0)
+	xfog_q = clampi(c.get_value("g", "xfog_q", xfog_q), 0, 3)
 	brightness = clampf(float(c.get_value("g", "bright", brightness)), 0.6, 1.6)
 	_load_controls(c)
 
@@ -396,6 +408,7 @@ func _save() -> void:
 		c.set_value("g", "pc_tier", PC_TIER)
 		c.set_value("g", "pc_fps", pc_fps); c.set_value("g", "pc_scale", pc_scale); c.set_value("g", "pc_aa", pc_aa)
 		c.set_value("g", "vsync", vsync); c.set_value("g", "windowed", windowed)
+		c.set_value("g", "xfog", xfog); c.set_value("g", "xfog_d", xfog_density); c.set_value("g", "xfog_q", xfog_q)
 	c.save(PATH)
 
 # ---------- adaptive governor ----------
@@ -760,6 +773,10 @@ func _pc_rows(v: Control) -> void:
 	_row(v, "pc_fps", "Frame rate limit", ["Monitor's refresh rate", "60", "120", "144", "165", "240", "Unlimited"])
 	_row(v, "vsync", "VSync", ["Off", "On", "Adaptive"])
 	_row(v, "windowed", "Display", ["Fullscreen", "Window"])
+	_row(v, "xfog", "Extreme Fog Mode (not on the Moon)", ["Off", "On"])
+	_num_row(v, "_xfog_d", "Fog density", 40.0, 200.0, 10.0, "%d%%", func() -> float: return xfog_density * 100.0,
+		func(x: float) -> void: xfog_density = x / 100.0)
+	_row(v, "xfog_q", "Fog quality", ["Low", "Medium", "High", "Ultra"])
 
 ## What every key and controller button does, at the bottom of the settings.
 func _keys_help(v: Control) -> void:
@@ -784,6 +801,7 @@ func _refresh() -> void:
 	if pc:
 		_opts["pc_aa"].select(pc_aa); _opts["pc_scale"].select(pc_scale); _opts["pc_fps"].select(pc_fps)
 		_opts["vsync"].select(vsync); _opts["windowed"].select(1 if windowed else 0)
+		_opts["xfog"].select(1 if xfog else 0); _opts["xfog_q"].select(xfog_q)
 	else:
 		_opts["fps"].select(fps_idx); _opts["aa"].select(aa); _opts["scale"].select(scale_idx)
 		_opts["engine"].select(0 if engine_next_hd() else 1)
@@ -814,6 +832,8 @@ func _on_select(i: int, key: String) -> void:
 		"pc_fps": pc_fps = i
 		"vsync": vsync = i
 		"windowed": windowed = i == 1
+		"xfog": xfog = i == 1
+		"xfog_q": xfog_q = i
 		"sharp": sharp_sh = i == 1
 		"eye": eye = i == 1
 		"dof": dof = i == 1

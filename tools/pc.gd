@@ -62,6 +62,20 @@ func _ready() -> void:
 		if m.world != null and m.world.ready_done and not m._starting: break
 	await frames(30)
 	check(Pad.round_live, "the round is live (the mouse is caught on a real PC)")
+	# Extreme Fog Mode: on by default on the PC, never on the Moon, off puts the map's own air back
+	var w = m.world
+	check(Gfx.xfog and w.xfog_on and w.xfog_vol != null and w.xfog_vol.visible, "Extreme Fog is on over the forest")
+	check(w.env.volumetric_fog_enabled and absf(w.env.volumetric_fog_density - 0.042) < 0.001 and w.env.fog_sky_affect > 0.8, "thick volumetric fog (%.3f), the sky behind it" % w.env.volumetric_fog_density)
+	check(not Gfx.xfog_active("moon") and Gfx.xfog_active("kuwait") and Gfx.xfog_active("rubkhali"), "every map but the Moon")
+	Gfx.xfog_density = 2.0
+	Gfx.look_changed.emit()
+	check(absf(w.env.volumetric_fog_density - 0.084) < 0.001, "the density slider works live")
+	Gfx.xfog_density = 1.0
+	var before_vol: float = w._xf_saved.vol
+	Gfx._on_select(0, "xfog")
+	check(not w.xfog_on and not w.xfog_vol.visible and absf(w.env.volumetric_fog_density - before_vol) < 0.0001, "off: the map's own fog comes back (%.3f)" % w.env.volumetric_fog_density)
+	Gfx._on_select(1, "xfog")
+	check(w.xfog_on, "and on again")
 	# sprint held on Shift
 	feed(m, key(KEY_SHIFT, true))
 	check(m.sprint, "Shift held: running")
