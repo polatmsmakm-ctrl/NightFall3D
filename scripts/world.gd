@@ -3184,6 +3184,7 @@ func _free_spot(rng: RandomNumberGenerator, pad: float) -> Vector3:
 func _car(at: Vector3, yaw: float, col: Color, parent: Node3D = null) -> void:
 	_blob(at, 2.5)
 	var body := StaticBody3D.new()
+	body.set_meta("metal", true) # the PC's steps on its roof (scripts/audio_pc.gd)
 	body.position = at
 	body.rotation.y = yaw
 	var paint := _flat(col, 0.45, 0.5)
@@ -3201,6 +3202,7 @@ func _car(at: Vector3, yaw: float, col: Color, parent: Node3D = null) -> void:
 			wh.position = Vector3(wx, 0.36, wz)
 			body.add_child(wh)
 	if _swap_model(body, "car", 0.0, CAR_SCALE): car_models += 1
+	body.set_meta("metal", true) # footsteps on its roof ring (the PC's scripts/audio_pc.gd)
 	(parent if parent else self).add_child(body)
 	if parent == null: parked.append({"node": body}) # (a fareej driveway car is walled in: it stays put)
 

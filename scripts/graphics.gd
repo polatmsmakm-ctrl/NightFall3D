@@ -26,6 +26,10 @@ const PC_TIER := 1
 ## Low, Medium, High, Ultra -> 3, 0, 1, 2.
 const VIEW := {3: 80.0, 0: 110.0, 1: 150.0, 2: 200.0}
 var perf_hud := false # «مراقب الأداء»: FPS, frame time, draw calls, objects, triangles, memory on screen
+const PERF_PC := preload("res://scripts/perf_pc.gd") # the PC's overlay (F3) and its benchmark
+const BENCH := preload("res://scripts/bench.gd")
+var perf_pc := false # the PC's performance overlay (F3)
+var _perf_pc: CanvasLayer = null
 
 var fps_idx := 0
 var preset := 1
@@ -57,6 +61,7 @@ var vol_light := 2   # light beams in the fog: Off, Normal, Strong
 var tex_q := 2       # texture quality: Low, Medium, High (mip bias)
 var aniso := 4       # anisotropic filtering: Off, 2x, 4x, 8x, 16x
 var mblur := 0       # motion blur: Off, Low, High (the camera's own movement)
+var audio3d := true  # the PC's 3D audio: occlusion, reverb by place, footsteps by surface (scripts/audio_pc.gd)
 var dof_play := 0    # depth of field in play: Off, Low, High (far blur)
 var view_m := 400.0  # view distance (m)
 var char_det := 2    # character detail: Standard (30k for everyone), High (mine full), Full (everyone full)
@@ -128,6 +133,20 @@ func _ready() -> void:
 			oc.save(ENGINE_PATH)
 	_build_ui()
 	apply()
+	if pc: # the overlay (F3) counts from the first frame; `--bench` / NF_BENCH=1 runs the benchmark
+		_perf_pc = PERF_PC.new()
+		add_child(_perf_pc)
+		_perf_pc.set_shown(perf_pc)
+		if "--bench" in OS.get_cmdline_args() or "--bench" in OS.get_cmdline_user_args() or OS.get_environment("NF_BENCH") == "1":
+			BENCH.begin(get_tree(), [], 0.0, OS.get_environment("NF_BENCH_QUIT") == "1")
+
+## The PC's benchmark (scripts/bench.gd), from the settings' button.
+func start_bench() -> void:
+	if menu_open: _toggle()
+	BENCH.begin(get_tree())
+
+func save_settings() -> void:
+	_save()
 
 ## iPhone 15 Pro (iPhone16,x) and later, and the M1 iPad Pro (iPad13,x) and later. NF_STRONG=1
 ## pretends, for the tests and the screenshots.
@@ -390,6 +409,7 @@ func _load_pc(c: ConfigFile, ok: bool) -> void:
 		return
 	preset = clampi(c.get_value("g", "preset", preset), 0, 4)
 	perf_hud = bool(c.get_value("g", "perf", perf_hud))
+	perf_pc = bool(c.get_value("g", "perf_pc", perf_pc))
 	shadows = clampi(c.get_value("g", "shadows", shadows), 0, 3)
 	effects = clampi(c.get_value("g", "effects", effects), 0, 3)
 	pc_fps = clampi(c.get_value("g", "pc_fps", pc_fps), 0, PC_FPS.size() - 1)
@@ -413,6 +433,7 @@ func _load_pc(c: ConfigFile, ok: bool) -> void:
 	xfog = bool(c.get_value("g", "xfog", xfog))
 	xfog_density = clampf(float(c.get_value("g", "xfog_d", xfog_density)), 0.4, 2.0)
 	xfog_q = clampi(c.get_value("g", "xfog_q", xfog_q), 0, 3)
+	audio3d = bool(c.get_value("g", "audio3d", audio3d))
 	brightness = clampf(float(c.get_value("g", "bright", brightness)), 0.6, 1.6)
 	_load_controls(c)
 
@@ -447,6 +468,8 @@ func _save() -> void:
 		for k in ["gi", "shadow_m", "vfog", "vol_light", "tex_q", "aniso", "mblur", "dof_play", "view_m", "char_det", "parts"]:
 			c.set_value("g", k, get(k))
 		c.set_value("g", "xfog", xfog); c.set_value("g", "xfog_d", xfog_density); c.set_value("g", "xfog_q", xfog_q)
+		c.set_value("g", "perf_pc", perf_pc)
+		c.set_value("g", "audio3d", audio3d)
 	c.save(PATH)
 
 # ---------- adaptive governor ----------
@@ -845,6 +868,13 @@ func _pc_rows(v: Control) -> void:
 	_num_row(v, "_xfog_d", "Fog density", 40.0, 200.0, 10.0, "%d%%", func() -> float: return xfog_density * 100.0,
 		func(x: float) -> void: xfog_density = x / 100.0)
 	_row(v, "xfog_q", "Fog quality", ["Low", "Medium", "High", "Ultra"])
+	_row(v, "perf_pc", "Performance overlay (F3)", ["Off", "On"])
+	var bench := Button.new()
+	bench.text = "Benchmark (PC): every map, 20 s each"
+	bench.custom_minimum_size = Vector2(0, 48)
+	bench.pressed.connect(start_bench)
+	v.add_child(bench)
+	_row(v, "audio3d", "3D audio (PC): walls muffle, rooms echo, steps by ground", ["Off", "On"])
 
 ## The PC's presets set every one of the settings below them (each can still be changed on its own).
 ## Low 3, Medium 0, High 1, Ultra 2, Epic 4.
@@ -894,6 +924,8 @@ func _refresh() -> void:
 		_opts["tex_q"].select(tex_q); _opts["aniso"].select(aniso); _opts["mblur"].select(mblur); _opts["dof_play"].select(dof_play)
 		_opts["char_det"].select(char_det); _opts["parts"].select(parts)
 		_opts["xfog"].select(1 if xfog else 0); _opts["xfog_q"].select(xfog_q)
+		_opts["perf_pc"].select(1 if perf_pc else 0)
+		_opts["audio3d"].select(1 if audio3d else 0)
 	else:
 		_opts["fps"].select(fps_idx); _opts["aa"].select(aa); _opts["scale"].select(scale_idx)
 		_opts["engine"].select(0 if engine_next_hd() else 1)
@@ -934,6 +966,10 @@ func _on_select(i: int, key: String) -> void:
 		"parts": parts = i
 		"xfog": xfog = i == 1
 		"xfog_q": xfog_q = i
+		"perf_pc":
+			perf_pc = i == 1
+			if _perf_pc: _perf_pc.set_shown(perf_pc)
+		"audio3d": audio3d = i == 1
 		"sharp": sharp_sh = i == 1
 		"eye": eye = i == 1
 		"dof": dof = i == 1

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tools/audio_pc.gd" id="1"]
+
+[node name="AudioPC" type="Node"]
+script = ExtResource("1")

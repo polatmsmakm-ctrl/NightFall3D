@@ -94,7 +94,7 @@ jobs:
             echo "=== weak (older iPhone)" | tee -a all.log
             NF_WEAK=1 timeout 240 godot --headless --path . res://tools/weak.tscn 2>&1 | tee -a all.log || echo "::warning::weak stopped"
             # the PC version: keyboard / pad, settings, extreme fog, and the face bones
-            for t in pc face feet; do
+            for t in pc face feet horror audio_pc; do
               echo "=== $t (PC)" | tee -a all.log
               NF_PC=1 timeout 300 godot --headless --path . res://tools/$t.tscn 2>&1 | tee -a all.log || echo "::warning::$t (PC) stopped"
             done

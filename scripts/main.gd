@@ -123,6 +123,7 @@ var chase_music: AudioStreamPlayer
 var heart: AudioStreamPlayer
 var breath: AudioStreamPlayer
 var my_steps: AudioStreamPlayer
+var pc_audio: Node = null # the PC's 3D audio: occlusion, reverb by place, steps by ground (scripts/audio_pc.gd)
 var my_bleed: Node3D
 var chase_hold := 0.0
 var los_t := 0.0
@@ -493,6 +494,10 @@ func _build_audio() -> void:
 	for n in SFX_LOOPS:
 		if sounds.get(n) != null: sounds[n].set("loop", true)
 	_build_beds()
+	if Gfx.pc and pc_audio == null:
+		pc_audio = (load("res://scripts/audio_pc.gd") as GDScript).new()
+		pc_audio.main = self
+		add_child(pc_audio)
 	amb = _loop_player("ambient", -13.0, true, Aud.MUSIC)
 	if world.theme == "rain" and ResourceLoader.exists("res://assets/sfx/rain.ogg"): # «مطر»: the owner's rain, looped
 		var rs: AudioStream = load("res://assets/sfx/rain.ogg")
@@ -813,7 +818,8 @@ func _steps(a: Node, at: Vector3, moving: bool, running: bool, base_db: float, k
 		if a.playing: a.stop()
 		return
 	var surf := world.surface_at(at)
-	var want: AudioStream = sounds.steps_in if surf == "indoor" else sounds.steps_out
+	if pc_audio: surf = pc_audio.surface(at, surf) # the PC: wood, metal, water, snow too
+	var want: AudioStream = sounds.steps_in if surf in ["indoor", "wood", "metal"] else sounds.steps_out
 	if kind != "" and sounds.get("steps_" + kind) != null: want = sounds["steps_" + kind] # her heavy tread, his, a limp
 	if a.stream != want:
 		a.stream = want
@@ -823,6 +829,7 @@ func _steps(a: Node, at: Vector3, moving: bool, running: bool, base_db: float, k
 	if kind == "hurt": a.pitch_scale = 1.15 if running else 1.0 # the recording is a slow, dragging walk
 	elif kind != "": a.pitch_scale = 1.35 if running else 1.0
 	a.volume_db = base_db + (0.0 if running else -9.0) + (-4.0 if surf == "sand" else 0.0)
+	if pc_audio: pc_audio.step_tune(a, surf, running, kind)
 
 func _line_of_sight(to: Vector3) -> bool:
 	var from := body.position + Vector3(0, 1.6, 0)
@@ -1206,9 +1213,12 @@ func _slash(n: String) -> void:
 ## faster they go; a smear behind one who is down and crawling. Nothing while fine, hooked (the hook
 ## has its own), dead, out, in a car or vanished.
 var blood: NFBlood
+var hfx: Node3D = null # the PC's horror effects (scripts/horror_fx.gd): footprints, runs of blood, moths, wind, breakables
+const HORROR_FX := preload("res://scripts/horror_fx.gd")
 
 func _blood_trail(n: String, feet: Vector3, kind: int) -> void:
 	if blood: blood.bleed(n, feet, kind, _cam_pos())
+	if hfx: hfx.step(n, feet, kind) # the PC's bloody footprints (scripts/horror_fx.gd)
 
 ## «بين العصر والمغرب»: a warning a minute before the sun is gone, and the call when it is.
 var _sun_said := 0
@@ -3798,6 +3808,10 @@ func _process(dt: float) -> void:
 		blood.name = "Blood"
 		world.add_child(blood)
 		blood.setup(world, [body.get_rid()])
+	if Gfx.pc and hfx == null and blood != null: # the PC's horror effects
+		hfx = HORROR_FX.new()
+		world.add_child(hfx)
+		hfx.setup(world, self)
 	if catdog == null and blood != null and world.map_id != "moon": # the owner's cat and dog, once a round (no animals on the Moon)
 		catdog = NFCatDog.new()
 		catdog.name = "CatDog"
