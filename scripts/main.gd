@@ -360,7 +360,9 @@ func _build_player(char_name: String, at: Vector3) -> void:
 	body.add_child(rig)
 	var suited := _suited(my_role)
 	rig.setup(char_name, CharacterRig.ANIMS, hd_chars() and not suited, Gfx.pc, suited) # the 100k close-up model on strong devices, no skin pass; the Moon: the suit
-	if rig.foot: rig.foot.exclude = [body.get_rid()]
+	if rig.foot:
+		var ex: Array[RID] = [body.get_rid()]
+		rig.foot.exclude = ex
 	body.position = at
 	body.floor_snap_length = 0.5
 	body.floor_max_angle = deg_to_rad(50.0)
