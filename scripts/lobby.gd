@@ -595,6 +595,19 @@ func _paint_lens() -> void:
 	cam.keep_aspect = Camera3D.KEEP_HEIGHT
 	cam.fov = rad_to_deg(2.0 * atan(vis_h / 2.0 / Paint.CAMP_FOCAL))
 
+## Where the people stand: on a screen narrower than the painting (the iPad's 4:3) the painting is
+## cut at both sides, which brings the stand toward the menu column on the left; the people move
+## right by most of what was cut, so they and their names stay in the clear strip. Nothing moves on
+## the iPhone (its screen is wider than the painting: nothing is cut at the sides).
+func _people(px: Vector2) -> Vector3:
+	return _ground(px + Vector2(_side_cut() * 0.85, 0.0))
+
+func _side_cut() -> float:
+	var vs := get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(1564, 720)
+	if vs.x < 2.0 or vs.y < 2.0: return 0.0
+	var s: float = maxf(vs.x / Paint.CAMP_SIZE.x, vs.y / Paint.CAMP_SIZE.y)
+	return maxf(0.0, (Paint.CAMP_SIZE.x - vs.x / s) / 2.0)
+
 ## The point on the ground under a pixel of the painting.
 func _ground(px: Vector2) -> Vector3:
 	var d := Vector3((px.x - Paint.CAMP_SIZE.x / 2.0) / Paint.CAMP_FOCAL, -(px.y - Paint.CAMP_SIZE.y / 2.0) / Paint.CAMP_FOCAL, -1.0)
@@ -604,14 +617,14 @@ func _ground(px: Vector2) -> Vector3:
 	return eye + d * (Paint.CAMP_EYE / -d.y)
 
 func _stand() -> Vector3:
-	return _ground(P_STAND) if painted else STAND
+	return _people(P_STAND) if painted else STAND
 
 ## Put a rig on seat i round the fire, with a soft shadow under it. On the owner's painting everyone
 ## stands facing the front (the one holding the phone), not turned toward the fire: side-on and
 ## back-on figures looked odd on the start screen (the owner, 28 Nov).
 func _place_seat(r: Node3D, i: int) -> void:
 	if painted:
-		r.position = _ground(P_SEATS[i % P_SEATS.size()])
+		r.position = _people(P_SEATS[i % P_SEATS.size()])
 		_face_front(r)
 		_blob(r)
 		return
@@ -788,7 +801,7 @@ func set_cast(players: Array, me: String) -> void:
 		var killer: bool = d.role == "killer"
 		r.setup(str(d.char), (["idle"] if killer else ["campfire", "idle"]) + EMOTES + DANCES)
 		if killer:
-			r.position = _ground(P_STALK[0]) if painted else KILLER_AT
+			r.position = _people(P_STALK[0]) if painted else KILLER_AT
 			r.rotation.y = atan2(-r.position.x, -r.position.z)
 			if painted: _face_front(r)
 			r.play("idle")
@@ -1175,7 +1188,7 @@ func pick(at: Vector2) -> String:
 	return best
 
 func _place_stalker() -> void:
-	var p: Vector3 = _ground(P_STALK[_stalk_i % P_STALK.size()]) if painted else STALK[_stalk_i]
+	var p: Vector3 = _people(P_STALK[_stalk_i % P_STALK.size()]) if painted else STALK[_stalk_i]
 	var t: Vector3 = cam.position if painted else CAM_IDLE[0]
 	stalker.position = p
 	stalker.rotation.y = atan2(t.x - p.x, t.z - p.z) # she looks at whoever holds the phone

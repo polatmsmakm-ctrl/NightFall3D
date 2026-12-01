@@ -35,6 +35,23 @@ jobs:
           ls build/ios
           test -f build/ios/NightFall.xcodeproj/project.pbxproj
           find build/ios -name "*.pck" | grep -q . || { echo "::error::no .pck exported"; exit 1; }
+      - name: iPhone and iPad (full screen, landscape)
+        run: |
+          # targeted_device_family=2 in export_presets.cfg makes the project universal; the iPad also
+          # needs to know the game takes the whole screen (no Split View / Slide Over) and turns only
+          # between the two landscapes, like the iPhone
+          P=$(find build/ios -maxdepth 2 -name "*-Info.plist" | head -1)
+          echo "plist: $P"
+          PB=/usr/libexec/PlistBuddy
+          $PB -c "Delete :UIRequiresFullScreen" "$P" 2>/dev/null || true
+          $PB -c "Add :UIRequiresFullScreen bool true" "$P"
+          $PB -c "Delete :UISupportedInterfaceOrientations~ipad" "$P" 2>/dev/null || true
+          $PB -c "Add :UISupportedInterfaceOrientations~ipad array" "$P"
+          $PB -c "Add :UISupportedInterfaceOrientations~ipad:0 string UIInterfaceOrientationLandscapeLeft" "$P"
+          $PB -c "Add :UISupportedInterfaceOrientations~ipad:1 string UIInterfaceOrientationLandscapeRight" "$P"
+          $PB -c "Print :UISupportedInterfaceOrientations" "$P" || true
+          $PB -c "Print :UIDeviceFamily" "$P" 2>/dev/null || true
+          grep -m3 "TARGETED_DEVICE_FAMILY" build/ios/NightFall.xcodeproj/project.pbxproj || true
       - name: Build unsigned archive
         run: |
           cd build/ios

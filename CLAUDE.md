@@ -642,8 +642,13 @@ choice stands), and while it is on «فائق» (`Gfx.maxed()`):
   On «فائق»: SSAO high at half resolution, volumetric fog 64³, 4 shadow cascades to 100 m,
   `mesh_lod_threshold` 0.7. The governor gives up the resolution first (to 85%, FSR), then shadows,
   then effects — and now brings them back again after a long smooth stretch (`_step_up`).
-- The app is still **iPhone only** (`targeted_device_family=0`): on the iPad it runs in the iPhone
-  window. Native iPad (2) needs the 4:3 layout checked first.
+- **iPhone and iPad** (`targeted_device_family=2`, 1 Dec): the iPad runs full screen, landscape only
+  (`build-ipa.yml` sets `UIRequiresFullScreen` and `UISupportedInterfaceOrientations~ipad` with
+  PlistBuddy). The 1280x720 design viewport with `expand` grows taller on the iPad (1280x894 on the
+  11-inch, 1280x960 at 4:3); menus, HUD and controls (fractions of the safe area) fit as they are.
+  The camp painting is cut at the sides there, so the people at the fire move right by 0.85 of the cut
+  (`NFLobby._people` / `_side_cut`; nothing moves on the iPhone) to keep them and their names clear of
+  the menu. Check new screens with `--resolution 1280x960` as well as 1564x720.
 `check.yml` runs `drive` a second time with `NF_STRONG=1`.
 
 ## Older phones (`Gfx.weak`: the owner's friends on the iPhone 13 / 14 / 15)
