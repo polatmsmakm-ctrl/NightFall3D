@@ -1,0 +1,227 @@
+=== online forest
+ERROR: No GDExtension library found for current OS and architecture (linux.x86_64) in configuration file: res://addons/nfvoice/nfvoice.gdextension
+ERROR: GDExtension dynamic library not found: 'res://addons/nfvoice/nfvoice.gdextension'.
+ERROR: Error loading extension: 'res://addons/nfvoice/nfvoice.gdextension'.
+O ok   connected to the server
+O ok   room made (3270)
+O ok   the second phone joined
+O ok   the round started online (role killer)
+O ok   the other phone is in my round
+O ok   its position reaches me ((-21.4, -0.1, 14.1))
+O ok   I am the killer
+O ok   the bot's repair: generator 2 moves on my phone (0.022 -> 0.072)
+O ok   I see it repairing (repair)
+O ok   hit 1 -> hurt (server: hurt)
+O ok   hit 2 -> down (server: down)
+O ok   picked up (carrying Bot)
+O ok   hooked (hooked)
+O ok   the power went through the server (cd 19.8)
+O ok   connection dropped: still in the round, reconnecting (39.7 s)
+O ok   back in the same round (state online, room 3270)
+O ok   the server's round reaches me again (clock 13.8 -> 16.0)
+O ok   the bot is still in it (hooked)
+O RESULT PASS
+ERROR: 46 RID allocations of type 'PN13RendererDummy14TextureStorage12DummyTextureE' were leaked at exit.
+ERROR: 3 RID allocations of type 'N13RendererDummy15MaterialStorage11DummyShaderE' were leaked at exit.
+ERROR: 4 resources still in use at exit (run with --verbose for details).
+--- bot
+B started forest as survivor sniper false
+B survivor gens null hp  at -37.9,-0.5,-28.6,0.0
+B survivor gens null hp  at -37.9,-0.5,-28.6,0.0
+B survivor gens null hp  at -37.9,-0.5,-28.6,0.0
+B survivor gens null hp  at -37.9,-0.5,-28.6,0.0
+B survivor gens null hp  at -37.9,-0.5,-28.6,0.0
+B survivor gens [0,0,0,0,0,0,0] hp ok at -21.4,-0.1,14.1,0.0
+B survivor gens [0,0,0.032,0,0,0,0] hp ok at -21.4,-0.1,14.1,0.0
+B survivor gens [0,0,0.065,0,0,0,0] hp ok at -21.4,-0.1,14.1,0.0
+B event {"k":"hurt","n":"Bot","s":"hurt"}
+B survivor gens [0,0,0.093,0,0,0,0] hp hurt at -21.4,-0.1,14.1,0.0
+B event {"k":"hurt","n":"Bot","s":"down"}
+B survivor gens [0,0,0.122,0,0,0,0] hp down at -21.4,-0.1,14.1,0.0
+B survivor gens [0,0,0.122,0,0,0,0] hp down at -21.4,-0.1,14.1,0.0
+B event {"k":"hooked","n":"Bot","s":"hooked"}
+B event {"k":"power"}
+B survivor gens [0,0,0.122,0,0,0,0] hp hooked at -21.4,-0.1,14.1,0.0
+B survivor gens [0,0,0.122,0,0,0,0] hp hooked at -21.4,-0.1,14.1,0.0
+B survivor gens [0,0,0.122,0,0,0,0] hp hooked at -21.4,-0.1,14.1,0.0
+--- server
+NightFall server on :8099
+ok    the room gets a 4-5 digit code  8431
+ok    the maker is the host
+ok    a friend joins with the code alone
+ok    the host sees them in the room  2
+ok    a wrong code is refused
+ok    a third player joins the same room
+ok    nobody is given the hidden character on joining
+ok    a gift reaches the friend it is for  {"t":"gift","from":"Badr","on":true}
+ok    the hidden character can be picked by a phone that asks for it
+ok    rooms start on the normal theme
+ok    the new desert map is allowed  rubkhali
+ok    the theme reaches the other players  snow
+ok    the car park map is allowed  garage
+ok    the beach map is allowed  beach
+ok    the host can pick the foggy weather  fog
+ok    only the host changes the theme
+ok    an emote reaches the others  {"t":"emote","n":"Rashid","k":1,"d":"dance"}
+ok    the sender does not get their own emote back
+ok    start sends map + theme + seed  {"map":"rubkhali","theme":"snow"}
+ok    everyone is in the player list
+ok    a survivor signal reaches the other survivor
+ok    the killer never sees survivor signals
+ok    a chat to all reaches everyone
+ok    a team chat skips the killer
+ok    it arrives marked team
+ok    a second message inside 0.6 s is dropped
+ok    a voice token for the room channel  {"app":"testapp0123456789abcdef01234567","ch":"nf8431"}
+ok    with my uid and an AccessToken2
+ok    the token carries the App ID and a 32-byte signature
+ok    the certificate never leaves the server
+ok    uids ignore case and are never 0
+ok    the killer's phone learns a survivor went Team (to mute them)
+ok    the killer cannot go Team
+ok    and back to All
+ok    the same seed plans the same event for everyone  event 2 at 165s, adhan at 167s
+ok    the event lands between 1 and 3 minutes
+ok    the doors come from the layout the clients send
+ok    the snapshot carries the running event  {"ek":2,"et":5}
+ok    and the call to prayer
+ok    closing a door reaches the other players  {"k":"door","i":0,"on":true,"by":"Rashid"}
+ok    the snapshot carries the door states  [true,false]
+ok    the room keeps getting snapshots
+ok    one survivor takes two seconds to unhook  2s
+ok    two survivors do it faster, and the event says how many  1.1s with 2 hands
+ok    the snapshot carries the unhook progress and the hands on it  [0.2,1]
+ok    play again keeps the same room  8431
+ok    with the same players
+ok    a hit stuns her for 3 s and costs a shot  [{"k":"shot","n":"A","hit":true,"left":2},{"k":"stun","by":"gun"}]
+ok    out of range it misses, whatever the phone says
+ok    three shots and the gun is empty
+ok    the snapshot carries the shots left and the mode
+ok    no gun outside the mode
+ok    the host switches the gun mode on for the room
+ok    a friend in a room shows as «in a room»  {"Rashid":"room"}
+ok    an invite to an offline friend is kept
+ok    and handed over when he comes online
+ok    the profile carries the character and a clean line  {"name":"Saud","lv":3,"xp":10,"esc":1,"kills":0,"rounds":2,"ch":"survivor6","bio":"هلا b","seen":0}
+ok    a reconnecting phone gets its name back (no «name taken»)
+ok    and the old socket is closed
+ok    the server is still up after malformed messages
+ok    another phone cannot take a username that is owned
+ok    a sent request shows under Sent
+ok    the friend gets it under Requests  [{"name":"Rashid","display":"Rashid","ch":"","lv":0}]
+ok    and a live notice
+ok    accepted: friends on both sides
+ok    and each sees the other online
+ok    a display name reaches friends
+ok    a declined request is gone on both sides
+ok    a request to a name nobody has is refused
+ok    unfriending removes both sides
+ok    the owner keeps his token
+ok    no round starts with nobody playing the killer
+ok    and it starts once someone does
+ok    the round starts
+ok    a phone that drops out is not taken out of the round at once
+ok    it says hello again and gets its place in the round back  "game"
+ok    and hears the round again
+ok    nobody else saw it leave
+ok    a phone that never comes back leaves when the wait is over
+ok    coming back too late: told the round is gone
+
+all server checks passed
+=== smoke
+ERROR: No GDExtension library found for current OS and architecture (linux.x86_64) in configuration file: res://addons/nfvoice/nfvoice.gdextension
+   at: parse_gdextension_file (core/extension/gdextension_library_loader.cpp:360)
+ERROR: GDExtension dynamic library not found: 'res://addons/nfvoice/nfvoice.gdextension'.
+   at: open_library (core/extension/gdextension.cpp:727)
+ERROR: Error loading extension: 'res://addons/nfvoice/nfvoice.gdextension'.
+   at: load_extensions (core/extension/gdextension_manager.cpp:321)
+Godot Engine v4.5.stable.official.876b29033 - https://godotengine.org
+
+S props: hooks=27 lockers=10 pallets=9 windows=9 dummy=hurt
+S walk=1.73 sprint=4.32 anim=sprint
+S ctx near dummy: [&"heal"]
+S healed dummy -> ok hold={  }
+S vault: side now=-1.25 (was +1.2) vaulting=false
+S in locker=0 visible=false ctx=locker_out
+S out locker=-1 dist=1.1
+S pallet ctx=pallet
+S pallet state=1 node down visible=false vault ctx=true
+S blocked by pallet: side=4.87
+S vaulted pallet: side=5.18
+S self heal -> ok item left=false
+S repairing=rep reps=["P"]
+S powered=true hold cleared=true
+S past gate, not out yet: ok z=115.2 floor=true
+S at the escape car ctx=board
+S in the car=1 driver=P
+S end of road by car: left=6.0 banner=2.9 spectating=D
+S escaped=escaped over=true (dummy ok)
+K first person: arm=0.0 rig visible=false dummy=ok
+K hit 1 -> hurt
+K hit 2 -> down
+K ctx=pickup
+K carrying=D dummy=carried
+K at hook ctx=hook dummy follows dist=74.75
+K hooked: hooked hooks=1 t=59.6 at hook dist=1.49
+K power cd=19.9 boost=3.4
+K pallet ctx=break
+K pallet after break=2
+K locker ctx=search
+K hook timer out: dead over=true results=true
+ERROR: 92 RID allocations of type 'PN13RendererDummy14TextureStorage12DummyTextureE' were leaked at exit.
+ERROR: 3 RID allocations of type 'N13RendererDummy15MaterialStorage11DummyShaderE' were leaked at exit.
+WARNING: ObjectDB instances leaked at exit (run with --verbose for details).
+     at: cleanup (core/object/object.cpp:2514)
+ERROR: 11 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:795)
+ERROR: No GDExtension library found for current OS and architecture (linux.x86_64) in configuration file: res://addons/nfvoice/nfvoice.gdextension
+   at: parse_gdextension_file (core/extension/gdextension_library_loader.cpp:360)
+ERROR: GDExtension dynamic library not found: 'res://addons/nfvoice/nfvoice.gdextension'.
+   at: open_library (core/extension/gdextension.cpp:727)
+ERROR: Error loading extension: 'res://addons/nfvoice/nfvoice.gdextension'.
+   at: load_extensions (core/extension/gdextension_manager.cpp:321)
+Godot Engine v4.5.stable.official.876b29033 - https://godotengine.org
+Vulkan 1.4.335 - Forward+ - Using Device #0: Unknown - llvmpipe (LLVM 21.1.8, 256 bits)
+libpulse.so.0: cannot open shared object file: No such file or directory
+libpulse.so.0: cannot open shared object file: No such file or directory
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ERROR: Condition "status < 0" is true. Returning: ERR_CANT_OPEN
+   at: init_output_device (drivers/alsa/audio_driver_alsa.cpp:90)
+WARNING: All audio drivers failed, falling back to the dummy driver.
+     at: initialize (servers/audio_server.cpp:244)
+
+ERROR: No GDExtension library found for current OS and architecture (linux.x86_64) in configuration file: res://addons/nfvoice/nfvoice.gdextension
+   at: parse_gdextension_file (core/extension/gdextension_library_loader.cpp:360)
+ERROR: GDExtension dynamic library not found: 'res://addons/nfvoice/nfvoice.gdextension'.
+   at: open_library (core/extension/gdextension.cpp:727)
+ERROR: Error loading extension: 'res://addons/nfvoice/nfvoice.gdextension'.
+   at: load_extensions (core/extension/gdextension_manager.cpp:321)
+Godot Engine v4.5.stable.official.876b29033 - https://godotengine.org
+Vulkan 1.4.335 - Forward+ - Using Device #0: Unknown - llvmpipe (LLVM 21.1.8, 256 bits)
+libpulse.so.0: cannot open shared object file: No such file or directory
+libpulse.so.0: cannot open shared object file: No such file or directory
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+ERROR: Condition "status < 0" is true. Returning: ERR_CANT_OPEN
+   at: init_output_device (drivers/alsa/audio_driver_alsa.cpp:90)
+WARNING: All audio drivers failed, falling back to the dummy driver.
+     at: initialize (servers/audio_server.cpp:244)
+
+shot 40_forest_fog
+shot 40_forest_nofog
+shot 40_kuwait_fog
+shot 40_kuwait_nofog
+shot 40_village_fog
