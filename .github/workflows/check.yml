@@ -93,6 +93,11 @@ jobs:
             # and as an older iPhone (13 / 14 / 15) plays it: its own start, the governor further down
             echo "=== weak (older iPhone)" | tee -a all.log
             NF_WEAK=1 timeout 240 godot --headless --path . res://tools/weak.tscn 2>&1 | tee -a all.log || echo "::warning::weak stopped"
+            # the PC version: keyboard / pad, settings, extreme fog, and the face bones
+            for t in pc face; do
+              echo "=== $t (PC)" | tee -a all.log
+              NF_PC=1 timeout 300 godot --headless --path . res://tools/$t.tscn 2>&1 | tee -a all.log || echo "::warning::$t (PC) stopped"
+            done
           fi
           if grep -E "SCRIPT ERROR|Parse Error|Parser Error|Invalid call|Invalid access|Invalid get|Cannot call|Nonexistent function" all.log; then echo "::error::script errors"; exit 1; fi
       - name: Publish the test log early (the screenshots take a long time)
