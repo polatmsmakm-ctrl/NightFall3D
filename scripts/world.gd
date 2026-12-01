@@ -4420,13 +4420,13 @@ func _extreme_fog() -> void:
 	var d := Gfx.xfog_density
 	var day := map_id == "rubkhali"
 	# flat fog for the distance: past the volumetric range things are gone
-	fog_base = float(_xf_saved.fog_base) * 0.25 + 0.024 * d
+	fog_base = float(_xf_saved.fog_base) * 0.25 + 0.034 * d
 	env.fog_density = fog_base
-	env.fog_sky_affect = 0.85 # the sky and the moon only show through as a glow
+	env.fog_sky_affect = 1.0 # the stars are gone; the moon only shows through as a glow (its light still lights the mist)
 	env.fog_height_density = 0.18
 	# the near air: thick, lit by the lamps and the moon, never a flat white sheet
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.042 * d
+	env.volumetric_fog_density = 0.065 * d
 	env.volumetric_fog_albedo = Color(0.86, 0.72, 0.52) if day else Color(0.58, 0.62, 0.7)
 	env.volumetric_fog_ambient_inject = 0.35 if day else 0.05 # a faint grey in the dark, black where nothing is lit
 	env.volumetric_fog_gi_inject = 0.35 if Gfx.epic() else 0.0
@@ -4459,7 +4459,7 @@ func _extreme_fog() -> void:
 		xfog_vol.position = Vector3(0.0, 24.0, 0.0)
 		add_child(xfog_vol)
 	var m := xfog_vol.material as ShaderMaterial
-	m.set_shader_parameter("density", 0.05 * d)
+	m.set_shader_parameter("density", 0.075 * d)
 	m.set_shader_parameter("ground_y", height(0.0, 0.0))
 	m.set_shader_parameter("albedo", env.volumetric_fog_albedo)
 	xfog_vol.visible = true
