@@ -31,7 +31,7 @@ static func pulse(kind: String) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	if now < float(_next.get(kind, -1.0)): return
 	_next[kind] = now + float(k[2])
-	Input.vibrate_handheld(int(k[0]), float(k[1]))
+	_buzz(int(k[0]), float(k[1]))
 
 ## A pulse whose strength follows a 0..1 value (the moon getting closer, the killer getting nearer).
 static func pulse_scaled(kind: String, amount: float) -> void:
@@ -41,4 +41,11 @@ static func pulse_scaled(kind: String, amount: float) -> void:
 	if now < float(_next.get(kind, -1.0)): return
 	var f := clampf(amount, 0.0, 1.0)
 	_next[kind] = now + float(k[2])
-	Input.vibrate_handheld(int(k[0] * (0.5 + 0.5 * f)), float(k[1]) * (0.35 + 0.65 * f))
+	_buzz(int(k[0] * (0.5 + 0.5 * f)), float(k[1]) * (0.35 + 0.65 * f))
+
+## The phone's motor, and on a computer every connected controller (a PS5 DualSense rumbles through
+## SDL): the small motor carries the light ticks, the big one the hits.
+static func _buzz(ms: int, strength: float) -> void:
+	Input.vibrate_handheld(ms, strength)
+	for d in Input.get_connected_joypads():
+		Input.start_joy_vibration(d, clampf(strength * 0.8, 0.0, 1.0), clampf((strength - 0.3) * 1.4, 0.0, 1.0), maxf(ms, 40) / 1000.0)

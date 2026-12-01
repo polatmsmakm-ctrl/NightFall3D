@@ -1264,8 +1264,7 @@ func step_me(dt: float) -> void:
 	var f := _fl()
 	var stick: Vector2 = m.stick_vec
 	if stick == Vector2.ZERO:
-		stick = Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-			float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
+		stick = Pad.move()
 	match md:
 		"pad": # inside the rocket on the pad (the camera watches it from outside)
 			m.body.position = NightWorld.MOON_BOARD
@@ -1304,6 +1303,9 @@ func step_me(dt: float) -> void:
 func _throttle_keys(dt: float) -> void:
 	if Input.is_key_pressed(KEY_R): throttle = minf(throttle + dt * 0.6, 1.0)
 	if Input.is_key_pressed(KEY_F): throttle = maxf(throttle - dt * 0.6, 0.0)
+	# a controller: R2 pushes the lever up, L2 pulls it back, as far as each trigger is pressed
+	var pt := Pad.trigger(true) - Pad.trigger(false)
+	if absf(pt) > 0.05: throttle = clampf(throttle + pt * dt * 0.6, 0.0, 1.0)
 
 ## Fly a ship: the stick moves it about the line; forward the rocket goes as fast as its throttle says
 ## (gathering speed slowly from nothing), her ship runs up to its top speed by itself.

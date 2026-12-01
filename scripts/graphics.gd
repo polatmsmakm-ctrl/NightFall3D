@@ -16,7 +16,12 @@ const PRESETS := { # shadows, aa, scale index, effects
 	1: [1, 1, 2, 1], # High
 	2: [2, 2, 2, 2], # Ultra
 	3: [0, 0, 0, 0], # Low: the same as Medium, plus a shorter view, simpler models sooner, softer textures
+	4: [3, 2, 2, 3], # Epic (the PC): 8K soft shadows, real-time global illumination, everything on
 }
+## The PC version's own choices (scripts/pad.gd has the controls).
+const PC_FPS := [0, 60, 120, 144, 165, 240, 1000] # 0 = the monitor's refresh rate, 1000 = no limit
+const PC_SCALE := [0.67, 0.77, 0.85, 1.0, 1.25, 1.5] # above 100%: supersampling
+const PC_TIER := 1
 ## How far the map is drawn, per preset (metres): small things stop at about half of it.
 ## Low, Medium, High, Ultra -> 3, 0, 1, 2.
 const VIEW := {3: 80.0, 0: 110.0, 1: 150.0, 2: 200.0}
@@ -35,6 +40,13 @@ var strong := false
 ## among them). It gets its own start: the lighter Mobile renderer from the second launch, settings
 ## that hold 60 there, and a governor that may go further down (resolution to 70%, a steady 30).
 var weak := false
+## The PC version (Windows; NF_PC=1 pretends, for the tests): Epic graphics, no governor.
+var pc := false
+var pc_fps := 0
+var pc_scale := 3
+var pc_aa := 4      # Off, FXAA, SMAA, TAA, FSR 2
+var vsync := 1      # Off, On, Adaptive
+var windowed := false
 const TIER := 5 # raise it to re-apply the strong-device defaults once on every phone
 const WEAK_TIER := 1 # the same for the older-phone defaults
 ## This launch is the last one on Forward+ before the lighter renderer takes over (the renderer only
@@ -61,8 +73,8 @@ signal look_changed
 
 # runtime-only reductions made by the governor (not saved)
 var dyn_scale := 1.0
-var rt_shadows := 2
-var rt_effects := 2
+var rt_shadows := 3
+var rt_effects := 3
 var rt_fps_cap := 0
 var menu_open := false
 
@@ -84,8 +96,9 @@ var last_avg_ms := 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	strong = detect_strong()
-	weak = detect_weak()
+	pc = OS.get_name() == "Windows" or OS.get_environment("NF_PC") == "1"
+	strong = detect_strong() or pc
+	weak = detect_weak() and not pc
 	_load()
 	_transit = weak and engine_hd() and not engine_next_hd()
 	# an override written before the Mobile renderer carried its MSAA level: add it, for the next launch
@@ -116,6 +129,7 @@ static func detect_weak() -> bool:
 ## «فائق» on a strong device: everything below turns up a notch.
 func low() -> bool: return preset == 3
 func view_dist() -> float:
+	if epic(): return 400.0 # the PC on Epic effects
 	if maxed(): return 260.0 # the Pro Max on «فائق»: further than any preset
 	return float(VIEW.get(preset, 150.0)) * (0.85 if weak else 1.0)
 
@@ -123,6 +137,10 @@ func maxed() -> bool:
 	return strong and eff_effects() >= 2 and eff_shadows() >= 2
 
 func eff_shadows() -> int: return mini(shadows, rt_shadows)
+## The PC's Epic effects: real-time global illumination (SDFGI), reflections everywhere, full-size occlusion.
+func epic() -> bool: return pc and engine_hd() and eff_effects() >= 3
+## The PC's Epic shadows: 8K maps, soft shadows that blur with distance (PCSS, fine on Vulkan / D3D12).
+func epic_shadows() -> bool: return pc and engine_hd() and eff_shadows() >= 3
 ## «Bounce light» actually drawn: picked, on the high-end renderer, on a strong phone (or a computer),
 ## and not taken away by the governor.
 func bounce_on() -> bool: return bounce and engine_hd() and not weak and eff_effects() >= 2
@@ -141,6 +159,12 @@ func scale_floor() -> float:
 	return 0.7 if weak else 0.85
 
 func target_fps() -> int:
+	if pc:
+		var pf: int = PC_FPS[pc_fps]
+		if pf == 0:
+			var rr := DisplayServer.screen_get_refresh_rate()
+			pf = int(roundf(rr)) if (rr > 1.0 and rr < 1000.0) else 144
+		return pf
 	var f: int = FPS_OPTS[fps_idx]
 	if f == 0:
 		var r := DisplayServer.screen_get_refresh_rate()
@@ -149,6 +173,7 @@ func target_fps() -> int:
 	return f
 
 func render_scale() -> float:
+	if pc: return PC_SCALE[pc_scale]
 	return clampf(SCALE_OPTS[scale_idx] * dyn_scale, scale_floor(), 1.0)
 
 ## true: this launch runs the high-end renderer.
@@ -175,6 +200,12 @@ func set_engine(hd: bool) -> void:
 func apply() -> void:
 	var vp := get_viewport()
 	Engine.max_fps = target_fps()
+	if pc:
+		Engine.max_fps = 0 if PC_FPS[pc_fps] >= 1000 else target_fps()
+		DisplayServer.window_set_vsync_mode([DisplayServer.VSYNC_DISABLED, DisplayServer.VSYNC_ENABLED, DisplayServer.VSYNC_ADAPTIVE][vsync])
+		if OS.get_name() == "Windows":
+			var wm := DisplayServer.WINDOW_MODE_WINDOWED if windowed else DisplayServer.WINDOW_MODE_FULLSCREEN
+			if DisplayServer.window_get_mode() != wm: DisplayServer.window_set_mode(wm)
 	# Godot compiles its pipelines ahead for the MSAA level in the project settings only: a different
 	# level on the viewport compiles every one of them again the first time it is drawn — the hitches
 	# at the start of every round. So the viewport always uses the project's level:
@@ -204,18 +235,29 @@ func apply() -> void:
 	if metalfx_temporal(): vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_METALFX_TEMPORAL
 	elif on_metal() and engine_hd() and render_scale() < 0.999: vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_METALFX_SPATIAL
 	vp.fsr_sharpness = 0.35
+	vp.use_taa = false
+	if pc and engine_hd(): # the PC: FXAA / SMAA / TAA / FSR 2 (temporal, at the render size), supersampling above 100%
+		var sc := render_scale()
+		vp.scaling_3d_scale = sc
+		vp.screen_space_aa = [Viewport.SCREEN_SPACE_AA_DISABLED, Viewport.SCREEN_SPACE_AA_FXAA, Viewport.SCREEN_SPACE_AA_SMAA, Viewport.SCREEN_SPACE_AA_DISABLED, Viewport.SCREEN_SPACE_AA_DISABLED][pc_aa]
+		if pc_aa == 4 and sc <= 1.0: # FSR 2: AMD's temporal upscaler, also the sharpest anti-aliasing at 100%
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+			vp.fsr_sharpness = 0.25
+		else:
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if sc >= 1.0 else Viewport.SCALING_3D_MODE_FSR
+			vp.use_taa = pc_aa >= 3 # TAA (and FSR 2 picked with supersampling: TAA on the bigger picture)
 	var s := eff_shadows()
 	var sharp := sharp_sh and s >= 2 and not weak and engine_hd()
 	# «Sharp shadows»: the moon's map at 8192 on a strong phone (4096 otherwise) and a softer filter.
 	# This is filtering (PCF), not the soft-shadow method that drew black squares on the iPhone.
-	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][s], true) # (8192 on a strong phone cost a lot for little)
-	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH if sharp else
-		[RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][s])
+	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096, 8192][s], true) # (8192 on a strong phone cost a lot for little)
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_ULTRA if s >= 3 else (RenderingServer.SHADOW_QUALITY_SOFT_HIGH if sharp else
+		[RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][s]))
 	if engine_hd(): # how fine the high-end effects are drawn (NFLook decides which ones are on)
 		var fx := eff_effects()
-		vp.positional_shadow_atlas_size = [1024, 2048, 4096][s]
-		RenderingServer.positional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH if sharp else
-			[RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][s])
+		vp.positional_shadow_atlas_size = [1024, 2048, 4096, 8192][s]
+		RenderingServer.positional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_ULTRA if s >= 3 else (RenderingServer.SHADOW_QUALITY_SOFT_HIGH if sharp else
+			[RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][s]))
 		if maxed(): # high-quality occlusion at half resolution: full resolution cost a lot and showed little
 			RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_HIGH, true, 0.5, 2, 50.0, 300.0)
 		else:
@@ -227,21 +269,32 @@ func apply() -> void:
 		RenderingServer.environment_set_volumetric_fog_volume_size(48, 40) # (64³ on High effects was the costliest pass left)
 		RenderingServer.environment_set_volumetric_fog_filter_active(true)
 		RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_MEDIUM if maxed() else RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_LOW)
+		if epic(): # the PC: everything at full size and finest quality
+			RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_ULTRA, false, 0.5, 3, 80.0, 400.0)
+			RenderingServer.environment_set_ssil_quality(RenderingServer.ENV_SSIL_QUALITY_HIGH, false, 0.5, 3, 80.0, 400.0)
+			RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_64)
+			RenderingServer.environment_set_sdfgi_frames_to_converge(RenderingServer.ENV_SDFGI_CONVERGE_IN_15_FRAMES)
+			RenderingServer.environment_set_volumetric_fog_volume_size(128, 96)
+			RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_HIGH)
+			RenderingServer.environment_set_ssr_roughness_quality(RenderingServer.ENV_SSR_ROUGHNESS_QUALITY_HIGH)
 	# sharper ground at a glancing angle, and models keep their full detail further away
-	vp.anisotropic_filtering_level = Viewport.ANISOTROPY_8X if maxed() else (Viewport.ANISOTROPY_2X if weak else Viewport.ANISOTROPY_4X)
+	vp.anisotropic_filtering_level = Viewport.ANISOTROPY_16X if pc else Viewport.ANISOTROPY_8X if maxed() else (Viewport.ANISOTROPY_2X if weak else Viewport.ANISOTROPY_4X)
 	# older phones swap to the simpler level of detail of every model sooner (the GPU's vertex work)
-	vp.mesh_lod_threshold = 0.7 if maxed() else (3.0 if low() else (2.0 if weak else 1.0))
+	vp.mesh_lod_threshold = 0.3 if epic() else 0.7 if maxed() else (3.0 if low() else (2.0 if weak else 1.0))
 	# «منخفض»: one mip level softer textures (half the memory traffic), on top of what FSR asks
 	vp.texture_mipmap_bias = 0.6 if low() else 0.0
 	changed.emit()
 
 func _reset_runtime() -> void:
-	dyn_scale = 1.0; rt_shadows = 2; rt_effects = 2; rt_fps_cap = 0
+	dyn_scale = 1.0; rt_shadows = 3; rt_effects = 3; rt_fps_cap = 0
 	_bad = 0; _good = 0; _warm = 4.0
 
 func _load() -> void:
 	var c := ConfigFile.new()
 	var ok := c.load(PATH) == OK
+	if pc:
+		_load_pc(c, ok)
+		return
 	if strong and (not ok or c.get_value("g", "tier", 0) is bool or int(c.get_value("g", "tier", 0)) < TIER):
 		# once per phone (and again whenever TIER goes up): a strong device starts on «فائق» at a
 		# locked, smooth 60 — the owner asked for 60 every time on ultra, not 120 with dips.
@@ -290,6 +343,31 @@ func _load() -> void:
 	brightness = clampf(float(c.get_value("g", "bright", brightness)), 0.6, 1.6)
 	_load_controls(c)
 
+## The PC: Epic everything the first time (the owner's RTX 5070), the player's own choices afterwards.
+func _load_pc(c: ConfigFile, ok: bool) -> void:
+	if not ok or int(c.get_value("g", "pc_tier", 0)) < PC_TIER:
+		preset = 4
+		shadows = 3; effects = 3; aa = 2; scale_idx = 2
+		pc_fps = 0; pc_scale = 3; pc_aa = 4; vsync = 1; windowed = false
+		sharp_sh = true; eye = true; dof = true; water_ref = true; bounce = true; ao = true
+		if ok:
+			brightness = clampf(float(c.get_value("g", "bright", brightness)), 0.6, 1.6)
+			look_sens = clampf(float(c.get_value("g", "sens", look_sens)), 0.4, 2.0)
+			fov_add = clampf(float(c.get_value("g", "fov", fov_add)), -10.0, 15.0)
+		_save()
+		return
+	preset = clampi(c.get_value("g", "preset", preset), 0, 4)
+	perf_hud = bool(c.get_value("g", "perf", perf_hud))
+	shadows = clampi(c.get_value("g", "shadows", shadows), 0, 3)
+	effects = clampi(c.get_value("g", "effects", effects), 0, 3)
+	pc_fps = clampi(c.get_value("g", "pc_fps", pc_fps), 0, PC_FPS.size() - 1)
+	pc_scale = clampi(c.get_value("g", "pc_scale", pc_scale), 0, PC_SCALE.size() - 1)
+	pc_aa = clampi(c.get_value("g", "pc_aa", pc_aa), 0, 4)
+	vsync = clampi(c.get_value("g", "vsync", vsync), 0, 2)
+	windowed = bool(c.get_value("g", "windowed", windowed))
+	brightness = clampf(float(c.get_value("g", "bright", brightness)), 0.6, 1.6)
+	_load_controls(c)
+
 func _load_controls(c: ConfigFile) -> void:
 	look_sens = clampf(float(c.get_value("g", "sens", look_sens)), 0.4, 2.0)
 	fov_add = clampf(float(c.get_value("g", "fov", fov_add)), -10.0, 15.0)
@@ -314,6 +392,10 @@ func _save() -> void:
 	c.set_value("g", "wref", water_ref); c.set_value("g", "bounce", bounce); c.set_value("g", "ao", ao)
 	c.set_value("g", "tier", TIER if strong else 0)
 	c.set_value("g", "weak", WEAK_TIER if weak else 0)
+	if pc:
+		c.set_value("g", "pc_tier", PC_TIER)
+		c.set_value("g", "pc_fps", pc_fps); c.set_value("g", "pc_scale", pc_scale); c.set_value("g", "pc_aa", pc_aa)
+		c.set_value("g", "vsync", vsync); c.set_value("g", "windowed", windowed)
 	c.save(PATH)
 
 # ---------- adaptive governor ----------
@@ -336,7 +418,7 @@ func _process(dt: float) -> void:
 	_t = 0.0; _frames = 0
 	last_avg_ms = avg * 1000.0
 	_hud.text = _perf_text(avg)
-	if menu_open: return
+	if menu_open or pc: return # the PC keeps what the player picked: no settings taken away
 	var target := 1.0 / float(target_fps())
 	if avg > target * 1.18: _bad += 1; _good = 0
 	elif avg < target * 1.06: _good += 1; _bad = 0
@@ -452,22 +534,25 @@ func _build_ui() -> void:
 		func(x: float) -> void: look_sens = x / 100.0)
 	_num_row(v, "_fov", "Field of view", -10.0, 15.0, 1.0, "%+d°", func() -> float: return fov_add,
 		func(x: float) -> void: fov_add = x)
-	_num_row(v, "_btn", "Button size", 80.0, 130.0, 5.0, "%d%%", func() -> float: return btn_scale * 100.0,
-		func(x: float) -> void: btn_scale = x / 100.0)
-	_num_row(v, "_btn_a", "Button opacity", 35.0, 100.0, 5.0, "%d%%", func() -> float: return btn_alpha * 100.0,
-		func(x: float) -> void: btn_alpha = x / 100.0)
-	_row(v, "fps", "Frame rate", ["Auto", "30", "60", "120"])
-	_row(v, "preset", "Graphics", ["Low", "Medium", "High", "Ultra"], [3, 0, 1, 2])
-	_row(v, "shadows", "Shadows", ["Low", "Medium", "High"])
-	_row(v, "aa", "Anti-aliasing", ["Off", "Normal", "High", "MetalFX (iPhone)"])
-	_row(v, "scale", "Render resolution", ["85%", "90%", "100%"])
-	_row(v, "effects", "Effects quality", ["Low", "Medium", "High"])
-	_row(v, "engine", "Renderer", ["High (best look)", "Light (faster)"])
+	if pc:
+		_pc_rows(v)
+	else:
+		_num_row(v, "_btn", "Button size", 80.0, 130.0, 5.0, "%d%%", func() -> float: return btn_scale * 100.0,
+			func(x: float) -> void: btn_scale = x / 100.0)
+		_num_row(v, "_btn_a", "Button opacity", 35.0, 100.0, 5.0, "%d%%", func() -> float: return btn_alpha * 100.0,
+			func(x: float) -> void: btn_alpha = x / 100.0)
+		_row(v, "fps", "Frame rate", ["Auto", "30", "60", "120"])
+		_row(v, "preset", "Graphics", ["Low", "Medium", "High", "Ultra"], [3, 0, 1, 2])
+		_row(v, "shadows", "Shadows", ["Low", "Medium", "High"])
+		_row(v, "aa", "Anti-aliasing", ["Off", "Normal", "High", "MetalFX (iPhone)"])
+		_row(v, "scale", "Render resolution", ["85%", "90%", "100%"])
+		_row(v, "effects", "Effects quality", ["Low", "Medium", "High"])
+		_row(v, "engine", "Renderer", ["High (best look)", "Light (faster)"])
 	_row(v, "sharp", "Sharp shadows", ["Off", "On"])
 	_row(v, "eye", "Eye adaptation", ["Off", "On"])
 	_row(v, "dof", "Depth of field", ["Off", "On"])
 	_row(v, "wref", "Water reflections", ["Off", "On"])
-	_row(v, "bounce", "Bounce light (Pro Max)", ["Off", "On"])
+	_row(v, "bounce", "Bounce light" if pc else "Bounce light (Pro Max)", ["Off", "On"])
 	_row(v, "ao", "Ambient occlusion", ["Off", "On"])
 	_row(v, "perf", "Performance monitor", ["Off", "On"])
 	_engine_note = Label.new()
@@ -475,8 +560,10 @@ func _build_ui() -> void:
 	_engine_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_engine_note.modulate = Color(1, 0.8, 0.5)
 	v.add_child(_engine_note)
+	if pc: _keys_help(v)
 	var ctl := Button.new(); ctl.text = "Button layout (position and size)"; ctl.custom_minimum_size.y = 52
 	ctl.pressed.connect(_edit_controls); NFUI.dress(ctl, "gear"); v.add_child(ctl)
+	ctl.visible = not pc
 	var close := Button.new(); close.text = "Close"; close.custom_minimum_size.y = 52
 	close.pressed.connect(_toggle); NFUI.dress(close, "exit"); v.add_child(close)
 	_refresh()
@@ -663,6 +750,26 @@ func _row(parent: Control, key: String, label: String, items: Array, ids: Array 
 	h.add_child(o)
 	_opts[key] = o
 
+## The PC's graphics and display rows (in place of the phone's).
+func _pc_rows(v: Control) -> void:
+	_row(v, "preset", "Graphics", ["Low", "Medium", "High", "Ultra", "Epic (PC)"], [3, 0, 1, 2, 4])
+	_row(v, "shadows", "Shadows", ["Low", "Medium", "High", "Epic (8K, soft)"])
+	_row(v, "effects", "Effects quality", ["Low", "Medium", "High", "Epic (global illumination)"])
+	_row(v, "pc_aa", "Anti-aliasing", ["Off", "FXAA", "SMAA", "TAA", "FSR 2 (best)"])
+	_row(v, "pc_scale", "Render resolution", ["67%", "77%", "85%", "100%", "125% (supersampling)", "150% (supersampling)"])
+	_row(v, "pc_fps", "Frame rate limit", ["Monitor's refresh rate", "60", "120", "144", "165", "240", "Unlimited"])
+	_row(v, "vsync", "VSync", ["Off", "On", "Adaptive"])
+	_row(v, "windowed", "Display", ["Fullscreen", "Window"])
+
+## What every key and controller button does, at the bottom of the settings.
+func _keys_help(v: Control) -> void:
+	var h := Label.new()
+	h.text = "Keyboard and mouse\nWASD move · mouse look · Shift run · C crouch · Space jump / vault / skill check\nE (hold) use · F torch · H heal · G bag · Q signals, then 1 2 3 · T trap (killer)\nLeft click attack / shoot · Right click power · Tab map · Enter chat · V mic · Esc settings\n\nPS5 controller\nLeft stick move · right stick look · L1 (hold) / L3 run · ◯ crouch · ✕ jump / skill check\n□ (hold) use · △ torch · R1 bag / trap · R2 attack · L2 power · D-pad ↑ signals (then ← ↑ →), ↓ heal\nTouchpad map · Create chat · Options settings · in menus the left stick moves the pointer, ✕ clicks\nIn a car: R2 gas, L2 brake, ◯ camera, △ gear, R1 radio"
+	h.add_theme_font_size_override("font_size", 14)
+	h.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	h.modulate = Color(0.85, 0.85, 0.9)
+	v.add_child(h)
+
 func _refresh() -> void:
 	for key in _nums:
 		var val: float = (_nums[key][2] as Callable).call()
@@ -672,10 +779,14 @@ func _refresh() -> void:
 		var val: float = brightness if key == "_bright" else Aud.get_vol(key)
 		_vol[key][0].set_value_no_signal(roundf(val * 100.0))
 		_vol[key][1].text = "%d%%" % roundi(val * 100.0)
-	_opts["fps"].select(fps_idx); _opts["preset"].select(_opts["preset"].get_item_index(preset)); _opts["shadows"].select(shadows)
-	_opts["perf"].select(1 if perf_hud else 0)
-	_opts["aa"].select(aa); _opts["scale"].select(scale_idx); _opts["effects"].select(effects)
-	_opts["engine"].select(0 if engine_next_hd() else 1)
+	_opts["preset"].select(_opts["preset"].get_item_index(preset)); _opts["shadows"].select(shadows)
+	_opts["perf"].select(1 if perf_hud else 0); _opts["effects"].select(effects)
+	if pc:
+		_opts["pc_aa"].select(pc_aa); _opts["pc_scale"].select(pc_scale); _opts["pc_fps"].select(pc_fps)
+		_opts["vsync"].select(vsync); _opts["windowed"].select(1 if windowed else 0)
+	else:
+		_opts["fps"].select(fps_idx); _opts["aa"].select(aa); _opts["scale"].select(scale_idx)
+		_opts["engine"].select(0 if engine_next_hd() else 1)
 	_opts["sharp"].select(1 if sharp_sh else 0); _opts["eye"].select(1 if eye else 0); _opts["dof"].select(1 if dof else 0)
 	_opts["wref"].select(1 if water_ref else 0); _opts["bounce"].select(1 if bounce else 0); _opts["ao"].select(1 if ao else 0)
 	_engine_note.visible = engine_next_hd() != engine_hd()
@@ -688,12 +799,21 @@ func _on_select(i: int, key: String) -> void:
 			preset = i
 			var p: Array = PRESETS[i]
 			shadows = p[0]; aa = p[1]; scale_idx = p[2]; effects = p[3]
+			if pc: # the PC's presets: Epic and Ultra at full size with FSR 2, lower ones a little smaller
+				if i != 4: shadows = mini(shadows, 2); effects = mini(effects, 2)
+				pc_aa = 4 if i in [4, 2] else 2
+				pc_scale = 3 if i in [4, 2, 1] else 2
 		"shadows": shadows = i
 		"aa": aa = i
 		"scale": scale_idx = i
 		"effects": effects = i
 		"engine": set_engine(i == 0)
 		"perf": perf_hud = i == 1
+		"pc_aa": pc_aa = i
+		"pc_scale": pc_scale = i
+		"pc_fps": pc_fps = i
+		"vsync": vsync = i
+		"windowed": windowed = i == 1
 		"sharp": sharp_sh = i == 1
 		"eye": eye = i == 1
 		"dof": dof = i == 1
@@ -714,3 +834,8 @@ func _toggle() -> void:
 	_exit_label()
 	if menu_open: _refresh()
 	if not menu_open: _warm = 2.0
+
+## Esc / Options: open the settings, or close them (and the controls editor's panel stays its own).
+func toggle_settings() -> void:
+	if _editor and is_instance_valid(_editor) and _editor.visible: return
+	_toggle()

@@ -4154,7 +4154,7 @@ func _build_particles() -> void:
 	if theme == "rain":
 		leaves.emitting = false
 		if map_id != "garage": # it rains outside the car park, not under the slab
-			rain = NFDecor.rain([350, 650, 1000][Gfx.eff_effects()] if not Gfx.weak else 300)
+			rain = NFDecor.rain(([350, 650, 1000, 1600][Gfx.eff_effects()]) if not Gfx.weak else 300)
 			add_child(rain)
 		_bolt_t = 8.0 + randf() * 10.0
 
@@ -4353,20 +4353,22 @@ func _apply_view_ranges() -> void:
 
 func _apply_quality() -> void:
 	_apply_view_ranges()
-	var fx := Gfx.eff_effects()
-	var sh := Gfx.eff_shadows()
+	var fx := mini(Gfx.eff_effects(), 2) # Epic (3, the PC) draws like High here, plus the extras below
+	var sh := mini(Gfx.eff_shadows(), 2)
 	env.glow_enabled = fx >= 1
 	NFLook.apply(env, look_kind())
 	if map_id == "kuwait" and theme != "halloween": _kw_look()
 	if dust:
 		var da: int = [40, 90, 160][fx]
 		if map_id == "rubkhali": da = [90, 170, 280][fx] # the storm needs grains, not motes
+		if Gfx.epic(): da = int(da * 1.6)
 		if dust.amount != da: dust.amount = da
 		var la: int = ([40, 90, 170][fx]) if theme == "snow" else [12, 25, 45][fx]
 		if leaves.amount != la: leaves.amount = la
 	var factor: float = [0.4, 0.7, 1.0][fx]
 	var rng: float = [22.0, 30.0, 38.0][fx]
 	if Gfx.maxed(): rng = 62.0 # strong devices: the grass runs out much further away
+	if Gfx.epic(): rng = 95.0
 	for i in grass_nodes.size():
 		grass_nodes[i].multimesh.visible_instance_count = int(grass_counts[i] * factor)
 		grass_nodes[i].visibility_range_end = rng + GRASS_CHUNK * 0.7
@@ -4377,6 +4379,8 @@ func _apply_quality() -> void:
 	if Gfx.maxed(): # four cascades: crisp shadows close by and shadows twice as far out
 		moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		moon.directional_shadow_max_distance = 100.0 # the fog swallows anything further
+	if Gfx.epic(): # the PC: shadows twice as far again, and grass to the horizon of the fog
+		moon.directional_shadow_max_distance = 200.0
 
 func _process(_dt: float) -> void:
 	var t := Time.get_ticks_msec() / 1000.0

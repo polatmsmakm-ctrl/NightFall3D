@@ -1,0 +1,78 @@
+name: Build PC
+# Windows version: NightFall.exe + NightFall.pck, exported from Linux (Godot's Windows templates),
+# textures in the desktop formats (S3TC / BPTC). Published to the `pc-latest` release; a .pck over
+# GitHub's 2 GB limit goes up in parts with a one-click joiner, like the IPA.
+on:
+  push:
+    branches: [main, "claude/pc"] # claude/pc: a PC build without an iPhone build
+  workflow_dispatch: {}
+concurrency:
+  group: build-pc-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  GODOT_VERSION: "4.5-stable"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      contents: write
+    steps:
+      - name: Make room on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          df -h /
+      - uses: actions/checkout@v4
+      - name: Install Godot + export templates
+        run: |
+          set -e
+          BASE=https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}
+          curl -sL "$BASE/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o godot.zip
+          unzip -q godot.zip && rm godot.zip
+          sudo mv Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
+          curl -sL "$BASE/Godot_v${GODOT_VERSION}_export_templates.tpz" -o tpl.tpz
+          TDIR="$HOME/.local/share/godot/export_templates/4.5.stable"
+          mkdir -p "$TDIR"
+          unzip -q tpl.tpz "templates/windows_*" "templates/version.txt" -d tplx
+          mv tplx/templates/* "$TDIR/"
+          rm -rf tpl.tpz tplx
+          ls "$TDIR"
+      - name: Desktop texture formats only
+        run: |
+          # the iPhone build keeps ETC2 / ASTC; here only S3TC / BPTC are made (half the import time)
+          sed -i 's|^textures/vram_compression/import_etc2_astc=true|textures/vram_compression/import_etc2_astc=false\ntextures/vram_compression/import_s3tc_bptc=true|' project.godot
+          grep -n "vram_compression" project.godot
+      - name: Import assets
+        run: godot --headless --path . --import || true
+      - name: Export Windows
+        run: |
+          mkdir -p build/pc
+          godot --headless --path . --export-release "Windows" build/pc/NightFall.exe || echo "::warning::Godot exited with $? after the export"
+          ls -la build/pc
+          test -f build/pc/NightFall.exe
+          test -f build/pc/NightFall.pck
+          df -h /
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cd build/pc
+          B="NightFall-PC-${{ github.run_number }}"
+          mv NightFall.exe "NightFall.exe"
+          SIZE=$(stat -c%s NightFall.pck)
+          echo "pck is $SIZE bytes"
+          FILES="NightFall.exe"
+          if [ "$SIZE" -gt 2000000000 ]; then
+            split -b 1900m NightFall.pck "$B.pck.part"
+            rm NightFall.pck
+            PARTS=$(ls $B.pck.part*)
+            { printf '@echo off\r\ncd /d "%%~dp0"\r\necho Joining the game data, one moment...\r\ncopy /y /b '; first=1; for p in $PARTS; do if [ $first = 0 ]; then printf ' + '; fi; printf '%s' "$p"; first=0; done; printf ' NightFall.pck\r\nif exist NightFall.pck del %s.pck.part*\r\necho Done: double-click NightFall.exe to play\r\npause\r\n' "$B"; } > join_pc_parts.bat
+            FILES="$FILES $PARTS join_pc_parts.bat"
+            NOTES="NightFall for Windows. Download NightFall.exe, every $B.pck.part file and join_pc_parts.bat into one folder, double-click join_pc_parts.bat (it makes NightFall.pck), then double-click NightFall.exe."
+          else
+            FILES="$FILES NightFall.pck"
+            NOTES="NightFall for Windows. Download NightFall.exe and NightFall.pck into one folder and double-click NightFall.exe."
+          fi
+          gh release delete pc-latest --yes --cleanup-tag || true
+          gh release create pc-latest $FILES --title "PC build ${{ github.run_number }}" --notes "$NOTES" --target ${{ github.sha }}

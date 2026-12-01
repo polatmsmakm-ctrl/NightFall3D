@@ -42,14 +42,14 @@ static func apply(env: Environment, kind: String) -> void:
 	# OFF: on the iPhone (Metal) it drew the Empty Quarter's sand as black blocks that moved with the
 	# camera (the owner's screen recording, 17 Nov 2026), although lavapipe drew it cleanly. The
 	# settings below stay so it can be tried again on a later Godot; SSIL carries the bounce light.
-	env.sdfgi_enabled = false
+	env.sdfgi_enabled = Gfx.epic() and kind not in ["stage", "camp"] # the PC: light bouncing off walls and ground, in real time
 	env.sdfgi_use_occlusion = true
 	env.sdfgi_read_sky_light = kind == "day"
 	env.sdfgi_bounce_feedback = 0.45
 	env.sdfgi_cascades = 4
 	env.sdfgi_min_cell_size = 0.25
 	env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
-	env.sdfgi_energy = 1.0 if kind == "day" else 0.55 # the night maps already carry a lot of flat ambient
+	env.sdfgi_energy = 1.0 if kind == "day" else 0.4 # the night maps already carry a lot of flat ambient
 	env.sdfgi_normal_bias = 1.1
 	env.sdfgi_probe_bias = 1.1
 	# volumetric fog: shafts of light from the lamps, the headlights and the torches
@@ -77,7 +77,8 @@ static func apply(env: Environment, kind: String) -> void:
 	for i in 7: env.set_glow_level(i, i in [1, 2, 3, 4])
 	# lamps and headlights mirrored in the car park's polished concrete
 	env.ssr_enabled = fx >= 2 and Gfx.water_ref and kind in ["garage", "rain", "water"] # wet floors and the sea mirror the lights
-	env.ssr_max_steps = 48
+	if Gfx.epic() and Gfx.water_ref and kind not in ["stage", "camp", "day"]: env.ssr_enabled = true # the PC: every glossy surface
+	env.ssr_max_steps = 96 if Gfx.epic() else 48
 	env.ssr_fade_in = 0.15
 	env.ssr_fade_out = 2.0
 	env.ssr_depth_tolerance = 0.3
@@ -91,6 +92,11 @@ static func soft_sun(l: DirectionalLight3D, _angle_deg := 0.6) -> void:
 	l.light_angular_distance = 0.0
 	l.shadow_bias = 0.12
 	l.shadow_normal_bias = 2.2
+	if Gfx.epic_shadows(): # the PC (Vulkan): real soft shadows that blur with distance from what casts them
+		l.light_angular_distance = 0.55
+		l.shadow_bias = 0.04
+		l.shadow_normal_bias = 1.2
+		l.shadow_blur = 1.4
 
 ## A torch, the headlights, the camp fire: real shadows from a moving light.
 static func shadows_on(l: Light3D, need_fx := 1) -> void:

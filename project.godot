@@ -13,6 +13,7 @@ Gfx="*res://scripts/graphics.gd"
 Net="*res://scripts/net.gd"
 Chat="*res://scripts/chat.gd"
 Dev="*res://scripts/dev.gd"
+Pad="*res://scripts/pad.gd"
 
 [display]
 window/size/viewport_width=1280

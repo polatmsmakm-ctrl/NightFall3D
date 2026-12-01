@@ -357,7 +357,7 @@ func _build_player(char_name: String, at: Vector3) -> void:
 	rig = CharacterRig.new()
 	body.add_child(rig)
 	var suited := _suited(my_role)
-	rig.setup(char_name, CharacterRig.ANIMS, hd_chars() and not suited, false, suited) # the 100k close-up model on strong devices, no skin pass; the Moon: the suit
+	rig.setup(char_name, CharacterRig.ANIMS, hd_chars() and not suited, Gfx.pc, suited) # the 100k close-up model on strong devices, no skin pass; the Moon: the suit
 	body.position = at
 	body.floor_snap_length = 0.5
 	body.floor_max_angle = deg_to_rad(50.0)
@@ -424,7 +424,7 @@ func _add_remote(p: Dictionary) -> void:
 	var node := Node3D.new()
 	var r := CharacterRig.new()
 	node.add_child(r)
-	r.setup(str(p.char), CharacterRig.ANIMS, false, false, _suited(str(p.get("role", "")))) # the round model: only my own character gets the close-up one
+	r.setup(str(p.char), CharacterRig.ANIMS, Gfx.pc and hd_chars() and not _suited(str(p.get("role", ""))), Gfx.pc, _suited(str(p.get("role", "")))) # the round model: only my own character gets the close-up one
 	if NFScythe.uses(str(p.char)): # the Thorned Scythe in her right hand
 		var sc := NFScythe.new()
 		node.add_child(sc)
@@ -2437,6 +2437,7 @@ func _draw_ui() -> void:
 		var r: float = b[1] * (1.0 - 0.09 * sin(pk * PI)) # pressed: it dips and springs back
 		var on: bool = (id == "crouch" and crouch) or (id == "sprint" and sprint) or (id == "light" and light_on) or (id == "sig" and sig_open) or (not hold.is_empty() and hold.btn == id)
 		_draw_btn(b[0], r, str(b[5]), str(b[2]), live, on, pk, ba)
+		_pc_hint(b[0], r, id)
 		if id == "light": # battery ring
 			ui.draw_arc(b[0], b[1] + 5.0, -PI / 2.0, -PI / 2.0 + TAU * battery / 100.0, 32, Color(1, 0.9, 0.4) if battery > 25.0 else Color(1, 0.3, 0.2), 4.0)
 		if id == "power" and driving: # the radio: a green ring while it plays
@@ -3320,7 +3321,7 @@ func _end_hold() -> void:
 func _update_hold(delta: float) -> void:
 	if hold.is_empty(): return
 	var c = ctx.get(hold.btn)
-	if c == null or str(c.kind) != hold.kind or int(c.get("i", -1)) != hold.i or str(c.get("n", "")) != hold.n or stick_vec.length() > 0.3:
+	if c == null or str(c.kind) != hold.kind or int(c.get("i", -1)) != hold.i or str(c.get("n", "")) != hold.n or stick_vec.length() > 0.3 or (Pad.pc and Pad.move().length() > 0.3):
 		_end_hold()
 		return
 	if hold.need > 0.0: # timed action: fires when the bar fills
@@ -3388,7 +3389,119 @@ func _start_vault(c: Dictionary) -> void:
 	if _perk() == "nimble": dur *= NIMBLE_VAULT # «Light Feet» (Crimson Adventurer)
 	vault = {"from": body.position, "to": to, "t": 0.0, "dur": dur}
 
+# ---------------------------------------------------------------- the PC version (scripts/pad.gd)
+
+## The touch id each keyboard / controller action holds a button with (a hold ends when it is let go).
+const PC_TOUCH := {"use": -11, "heal": -12, "jump": -13, "crouch": -14, "torch": -15, "bag": -16, "attack": -17, "power": -18, "trap": -19, "sprint": -20, "sig": -21}
+
+## A key, a mouse button or a controller button in the round: true when it was ours.
+func _pc_input(e: InputEvent) -> bool:
+	var focus := get_viewport().gui_get_focus_owner()
+	if Chat.open or focus is LineEdit or focus is TextEdit: return false # typing a message
+	if e is InputEventMouseButton and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED: return false # the pointer is free: clicks are for the screens
+	var act := Pad.action_of(e)
+	if act.is_empty(): return false
+	var a: String = act[0]
+	var on: bool = act[1]
+	if a == "menu":
+		if on and (started or Gfx.menu_open) and results == null: Gfx.toggle_settings()
+		return on and started
+	if not started or _starting or loading != null or rules == null or rules.over or Gfx.menu_open or ending != null: return false
+	_pc_action(a, on)
+	return true
+
+## What an action does right now: the same button a finger would press, if that button is on screen.
+func _pc_action(a: String, on: bool) -> void:
+	var ids := {}
+	for b in _buttons(): ids[str(b[3])] = true
+	var t: int = int(PC_TOUCH.get(a, -30))
+	if not on: # let go: a hold made by this key or button ends
+		if a == "sprint_hold" and sprint and ids.has("sprint"): _press("sprint", t)
+		if not hold.is_empty() and int(hold.touch) == t: _end_hold()
+		return
+	var first := func(list: Array) -> String:
+		for id in list:
+			if ids.has(id): return str(id)
+		return ""
+	var id := ""
+	# at the wheel the triggers are the pedals (read in _drive): the camera goes on Circle, the radio on R1
+	var at_wheel: bool = driving or (esc_i >= 0 and str(rules.roads[esc_i].drv) == my_name)
+	if at_wheel and Pad.device == "pad" and a in ["attack", "power"]: return
+	if driving and a == "crouch": a = "attack"
+	elif driving and a == "bag" and ids.has("power"): a = "power"
+	match a:
+		"chat":
+			if not offline and Net.in_room(): Chat._toggle()
+			return
+		"mic":
+			Voice.toggle_mic()
+			return
+		"map":
+			big_map = not big_map
+			return
+		"sprint_hold":
+			if not sprint: id = first.call(["sprint"])
+		"sprint": id = first.call(["sprint"])
+		"jump":
+			if not skill.is_empty():
+				_skill_tap()
+				return
+			id = first.call(["next", "fboost", "vault"])
+		"use":
+			if not skill.is_empty() and not ids.has("interact"):
+				_skill_tap()
+				return
+			id = first.call(["interact"])
+		"crouch": id = first.call(["fview", "crouch"])
+		"torch": id = first.call(["light", "gear", "nitro"])
+		"bag": id = first.call(["item", "trap", "gear", "nitro"])
+		"trap": id = first.call(["trap"])
+		"heal": id = first.call(["heal"])
+		"attack": id = first.call(["attack", "gun"])
+		"power": id = first.call(["power", "gun"])
+		"sig", "dup":
+			if sig_open and a == "dup": _send_sig(1)
+			else: id = first.call(["sig"])
+		"dleft":
+			if sig_open: _send_sig(0)
+			else: id = first.call(["sys0"])
+		"dright":
+			if sig_open: _send_sig(2)
+			else: id = first.call(["sys1"])
+		"sig1", "sig2", "sig3", "sig4":
+			var k := int(a.substr(3)) - 1
+			if sig_open and k < 3: _send_sig(k)
+			else: id = first.call(["sys%d" % k])
+	if id != "": _press(id, t)
+
+## The right stick turns the camera (the mouse is read in _input). Slower through a scope.
+func _pad_look(dt: float) -> void:
+	var l := Pad.look()
+	if l == Vector2.ZERO or Gfx.menu_open or Chat.open: return
+	if flight and flight.shown: flight.drag(l * 900.0 * dt * Gfx.look_sens)
+	yaw -= l.x * 3.4 * dt * Gfx.look_sens * _look_k()
+	pitch = clampf(pitch - l.y * 2.3 * dt * Gfx.look_sens * _look_k(), -0.9, 0.5)
+
+## The key or controller button under a round button, as a small tag on its rim.
+func _pc_hint(c: Vector2, r: float, id: String) -> void:
+	if not Pad.pc or Pad.device == "touch": return
+	var act: String = {"interact": "use", "vault": "jump", "next": "jump", "fboost": "jump", "crouch": "crouch", "fview": "crouch",
+		"light": "torch", "item": "bag", "trap": "trap", "heal": "heal", "attack": "attack", "gun": "attack",
+		"power": "power", "sig": "sig", "sprint": "sprint_hold", "gear": "torch", "nitro": "torch"}.get(id, "")
+	if act == "" or (act == "trap" and Pad.device == "keys" and my_role != "killer"): return
+	var g := Pad.glyph(act)
+	if g == "": return
+	var f := ThemeDB.fallback_font
+	var fs := 15
+	var w := f.get_string_size(g, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 12.0
+	var at := c + Vector2(r * 0.62, -r * 0.62)
+	var box := Rect2(at - Vector2(w / 2.0, 11.0), Vector2(w, 22.0))
+	ui.draw_rect(box, Color(0.02, 0.02, 0.025, 0.92))
+	ui.draw_rect(box, Color(0.95, 0.85, 0.8, 0.9), false, 1.5)
+	ui.draw_string(f, Vector2(box.position.x + 6.0, box.position.y + 16.0), g, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 0.96, 0.92))
+
 func _input(e: InputEvent) -> void:
+	if Pad.pc and _pc_input(e): return
 	if not started or rules.over: return
 	if loading != null: return # the loading screen eats everything
 	if (e is InputEventScreenTouch or e is InputEventMouseButton) and e.pressed and Gfx.in_ui(e.position): return
@@ -3606,7 +3719,9 @@ func _step_kits() -> void:
 		kit.global_transform = Transform3D(Basis(Vector3.UP, rg.global_rotation.y + PI / 2.0), hand + Vector3(0, -0.235, 0))
 
 func _process(dt: float) -> void:
+	Pad.round_live = started and not _starting and rules != null and not rules.over and loading == null and not Gfx.menu_open and not Chat.open and ending == null
 	if not started: return
+	if Pad.pc: _pad_look(dt)
 	_step_guns(dt)
 	if rules:
 		_step_kits()
@@ -4249,8 +4364,9 @@ func _car_view(seat: bool) -> void:
 func _drive(delta: float) -> void:
 	var move := stick_vec
 	if move == Vector2.ZERO:
-		move = Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-			float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
+		move = Pad.move()
+		var tr := Pad.trigger(true) - Pad.trigger(false) # a controller: R2 gas, L2 brake / reverse
+		if absf(tr) > 0.05: move.y = -tr
 	if rules.over or rules.stun > 0.0: move = Vector2.ZERO # a dropped pallet stops the car too
 	if car.seated() < 1.0 or car_leaving > 0.0: move = Vector2.ZERO # not until the door is shut
 	car.driven = true
@@ -4637,8 +4753,9 @@ func _esc_ride(delta: float) -> void:
 	if rd.drv == my_name and int(rd.st) == 1:
 		var move := stick_vec
 		if move == Vector2.ZERO:
-			move = Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-				float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
+			move = Pad.move()
+			var tr := Pad.trigger(true) - Pad.trigger(false) # a controller: R2 gas, L2 brake / reverse
+			if absf(tr) > 0.05: move.y = -tr
 		if rules.over or ec.seated() < 1.0: move = Vector2.ZERO # not until the key has turned
 		ec.driven = true
 		ec.drive(-move.y, move.x, delta)
@@ -4798,8 +4915,7 @@ func _move(delta: float) -> void:
 	var frozen: bool = rules.over or my_state in ["dead", "escaped"] or not hold.is_empty() or _kissing(my_name) or (my_role == "killer" and rules.stun > 0.0) or _held() > 0.0
 	var move := stick_vec
 	if move == Vector2.ZERO:
-		move = Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
-			float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W))).limit_length(1.0)
+		move = Pad.move()
 	if frozen: move = Vector2.ZERO
 	var speed: float = RUN[my_role] if (sprint or my_role == "killer") else WALK[my_role]
 	if crouch: speed = CROUCH_SPEED
