@@ -42,7 +42,7 @@ static func apply(env: Environment, kind: String) -> void:
 	# OFF: on the iPhone (Metal) it drew the Empty Quarter's sand as black blocks that moved with the
 	# camera (the owner's screen recording, 17 Nov 2026), although lavapipe drew it cleanly. The
 	# settings below stay so it can be tried again on a later Godot; SSIL carries the bounce light.
-	env.sdfgi_enabled = Gfx.epic() and kind not in ["stage", "camp"] # the PC: light bouncing off walls and ground, in real time
+	env.sdfgi_enabled = Gfx.epic() and Gfx.gi and kind not in ["stage", "camp"] # the PC: light bouncing off walls and ground, in real time
 	env.sdfgi_use_occlusion = true
 	env.sdfgi_read_sky_light = kind == "day"
 	env.sdfgi_bounce_feedback = 0.45
@@ -53,7 +53,7 @@ static func apply(env: Environment, kind: String) -> void:
 	env.sdfgi_normal_bias = 1.1
 	env.sdfgi_probe_bias = 1.1
 	# volumetric fog: shafts of light from the lamps, the headlights and the torches
-	env.volumetric_fog_enabled = fx >= 1 and kind != "stage"
+	env.volumetric_fog_enabled = fx >= 1 and kind != "stage" and (not Gfx.pc or Gfx.vfog)
 	env.volumetric_fog_density = {"night": 0.024, "fog": 0.045, "rain": 0.032, "garage": 0.018, "day": 0.01, "camp": 0.018}.get(kind, 0.024)
 	env.volumetric_fog_albedo = Color(0.95, 0.82, 0.62) if kind == "day" else Color(0.78, 0.82, 0.9)
 	env.volumetric_fog_emission = Color.BLACK
@@ -101,7 +101,7 @@ static func soft_sun(l: DirectionalLight3D, _angle_deg := 0.6) -> void:
 ## A torch, the headlights, the camp fire: real shadows from a moving light.
 static func shadows_on(l: Light3D, need_fx := 1) -> void:
 	if l == null or not hd(): return
-	l.light_volumetric_fog_energy = 3.5 # a visible beam in the fog
+	l.light_volumetric_fog_energy = 3.5 * Gfx.vol_k() # a visible beam in the fog
 	l.shadow_enabled = Gfx.eff_effects() >= need_fx
 	l.shadow_bias = 0.05
 	l.shadow_normal_bias = 1.2
@@ -111,7 +111,7 @@ static func shadows_on(l: Light3D, need_fx := 1) -> void:
 ## A lamp, a fire, a lit window: a soft halo in the volumetric fog.
 static func halo(l: Light3D, k := 1.8) -> void:
 	if l == null or not hd(): return
-	l.light_volumetric_fog_energy = k
+	l.light_volumetric_fog_energy = k * Gfx.vol_k()
 
 static var _masks := {}
 
@@ -162,3 +162,8 @@ static func eye_dof(cam: Camera3D, focus := -1.0) -> void:
 		a.dof_blur_far_distance = focus + 1.2
 		a.dof_blur_far_transition = 3.0
 		a.dof_blur_amount = 0.09
+	elif Gfx.pc and Gfx.dof_play > 0: # «Depth of field in play» (the PC): the far distance goes soft
+		a.dof_blur_far_enabled = true
+		a.dof_blur_far_distance = [0.0, 45.0, 28.0][Gfx.dof_play]
+		a.dof_blur_far_transition = 25.0
+		a.dof_blur_amount = [0.0, 0.04, 0.07][Gfx.dof_play]

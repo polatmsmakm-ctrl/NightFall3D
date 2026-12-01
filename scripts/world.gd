@@ -4155,7 +4155,7 @@ func _build_particles() -> void:
 	if theme == "rain":
 		leaves.emitting = false
 		if map_id != "garage": # it rains outside the car park, not under the slab
-			rain = NFDecor.rain(([350, 650, 1000, 1600][Gfx.eff_effects()]) if not Gfx.weak else 300)
+			rain = NFDecor.rain(int(([350, 650, 1000, 1000][Gfx.eff_effects()]) * Gfx.particles_k()) if not Gfx.weak else 300)
 			add_child(rain)
 		_bolt_t = 8.0 + randf() * 10.0
 
@@ -4363,9 +4363,9 @@ func _apply_quality() -> void:
 	if dust:
 		var da: int = [40, 90, 160][fx]
 		if map_id == "rubkhali": da = [90, 170, 280][fx] # the storm needs grains, not motes
-		if Gfx.epic(): da = int(da * 1.6)
+		da = int(da * Gfx.particles_k())
 		if dust.amount != da: dust.amount = da
-		var la: int = ([40, 90, 170][fx]) if theme == "snow" else [12, 25, 45][fx]
+		var la: int = int((([40, 90, 170][fx]) if theme == "snow" else [12, 25, 45][fx]) * Gfx.particles_k())
 		if leaves.amount != la: leaves.amount = la
 	var factor: float = [0.4, 0.7, 1.0][fx]
 	var rng: float = [22.0, 30.0, 38.0][fx]
@@ -4381,8 +4381,9 @@ func _apply_quality() -> void:
 	if Gfx.maxed(): # four cascades: crisp shadows close by and shadows twice as far out
 		moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		moon.directional_shadow_max_distance = 100.0 # the fog swallows anything further
-	if Gfx.epic(): # the PC: shadows twice as far again, and grass to the horizon of the fog
-		moon.directional_shadow_max_distance = 200.0
+	if Gfx.pc and sh >= 1: # the PC: «Shadow distance»
+		moon.directional_shadow_max_distance = Gfx.shadow_m
+		if Gfx.eff_shadows() >= 2: moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	_extreme_fog()
 
 # ---------------------------------------------------------------- Extreme Fog Mode (the PC)

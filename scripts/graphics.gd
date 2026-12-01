@@ -46,7 +46,22 @@ var pc_fps := 0
 var pc_scale := 3
 var pc_aa := 4      # Off, FXAA, SMAA, TAA, FSR 2
 var vsync := 1      # Off, On, Adaptive
-var windowed := false
+var disp := 1        # Exclusive fullscreen, Borderless fullscreen, Window
+var win_size := 2    # the window's size (WIN_SIZES), when windowed
+var dynres := false  # Dynamic resolution: the render size follows the frame rate
+# every graphics setting on its own (the PC):
+var gi := true       # real-time global illumination (SDFGI), with Epic effects
+var shadow_m := 200.0 # how far the moon's / sun's shadows are drawn (m)
+var vfog := true     # volumetric fog
+var vol_light := 2   # light beams in the fog: Off, Normal, Strong
+var tex_q := 2       # texture quality: Low, Medium, High (mip bias)
+var aniso := 4       # anisotropic filtering: Off, 2x, 4x, 8x, 16x
+var mblur := 0       # motion blur: Off, Low, High (the camera's own movement)
+var dof_play := 0    # depth of field in play: Off, Low, High (far blur)
+var view_m := 400.0  # view distance (m)
+var char_det := 2    # character detail: Standard (30k for everyone), High (mine full), Full (everyone full)
+var parts := 3       # particle quality: Low, Medium, High, Epic
+const WIN_SIZES := [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 ## «Extreme Fog Mode» (the PC only): thick volumetric fog on every map but the Moon.
 var xfog := true
 var xfog_density := 1.0 # 0.4 .. 2.0
@@ -133,7 +148,7 @@ static func detect_weak() -> bool:
 ## «فائق» on a strong device: everything below turns up a notch.
 func low() -> bool: return preset == 3
 func view_dist() -> float:
-	if epic(): return 400.0 # the PC on Epic effects
+	if pc: return view_m
 	if maxed(): return 260.0 # the Pro Max on «فائق»: further than any preset
 	return float(VIEW.get(preset, 150.0)) * (0.85 if weak else 1.0)
 
@@ -181,7 +196,7 @@ func target_fps() -> int:
 	return f
 
 func render_scale() -> float:
-	if pc: return PC_SCALE[pc_scale]
+	if pc: return clampf(PC_SCALE[pc_scale] * (dyn_scale if dynres else 1.0), 0.5, 1.5)
 	return clampf(SCALE_OPTS[scale_idx] * dyn_scale, scale_floor(), 1.0)
 
 ## true: this launch runs the high-end renderer.
@@ -212,8 +227,14 @@ func apply() -> void:
 		Engine.max_fps = 0 if PC_FPS[pc_fps] >= 1000 else target_fps()
 		DisplayServer.window_set_vsync_mode([DisplayServer.VSYNC_DISABLED, DisplayServer.VSYNC_ENABLED, DisplayServer.VSYNC_ADAPTIVE][vsync])
 		if OS.get_name() == "Windows":
-			var wm := DisplayServer.WINDOW_MODE_WINDOWED if windowed else DisplayServer.WINDOW_MODE_FULLSCREEN
+			var wm: int = [DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN, DisplayServer.WINDOW_MODE_FULLSCREEN, DisplayServer.WINDOW_MODE_WINDOWED][disp]
 			if DisplayServer.window_get_mode() != wm: DisplayServer.window_set_mode(wm)
+			if disp == 2:
+				var ws: Vector2i = WIN_SIZES[win_size]
+				if DisplayServer.window_get_size() != ws:
+					DisplayServer.window_set_size(ws)
+					var sc_rect := DisplayServer.screen_get_usable_rect()
+					DisplayServer.window_set_position(sc_rect.position + (sc_rect.size - ws) / 2)
 	# Godot compiles its pipelines ahead for the MSAA level in the project settings only: a different
 	# level on the viewport compiles every one of them again the first time it is drawn — the hitches
 	# at the start of every round. So the viewport always uses the project's level:
@@ -286,11 +307,12 @@ func apply() -> void:
 			RenderingServer.sub_surface_scattering_set_quality(RenderingServer.SUB_SURFACE_SCATTERING_QUALITY_HIGH)
 			RenderingServer.environment_set_ssr_roughness_quality(RenderingServer.ENV_SSR_ROUGHNESS_QUALITY_HIGH)
 	# sharper ground at a glancing angle, and models keep their full detail further away
-	vp.anisotropic_filtering_level = Viewport.ANISOTROPY_16X if pc else Viewport.ANISOTROPY_8X if maxed() else (Viewport.ANISOTROPY_2X if weak else Viewport.ANISOTROPY_4X)
+	vp.anisotropic_filtering_level = [Viewport.ANISOTROPY_DISABLED, Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X, Viewport.ANISOTROPY_8X, Viewport.ANISOTROPY_16X][aniso] if pc else Viewport.ANISOTROPY_8X if maxed() else (Viewport.ANISOTROPY_2X if weak else Viewport.ANISOTROPY_4X)
 	# older phones swap to the simpler level of detail of every model sooner (the GPU's vertex work)
 	vp.mesh_lod_threshold = 0.3 if epic() else 0.7 if maxed() else (3.0 if low() else (2.0 if weak else 1.0))
 	# «منخفض»: one mip level softer textures (half the memory traffic), on top of what FSR asks
 	vp.texture_mipmap_bias = 0.6 if low() else 0.0
+	if pc: vp.texture_mipmap_bias = [1.0, 0.5, 0.0][tex_q] - (0.25 if PC_SCALE[pc_scale] > 1.0 else 0.0)
 	changed.emit()
 
 func _reset_runtime() -> void:
@@ -356,7 +378,8 @@ func _load_pc(c: ConfigFile, ok: bool) -> void:
 	if not ok or int(c.get_value("g", "pc_tier", 0)) < PC_TIER:
 		preset = 4
 		shadows = 3; effects = 3; aa = 2; scale_idx = 2
-		pc_fps = 0; pc_scale = 3; pc_aa = 4; vsync = 1; windowed = false
+		pc_fps = 0; pc_scale = 3; pc_aa = 4; vsync = 1; disp = 1; win_size = 2; dynres = false
+		_pc_preset(4)
 		sharp_sh = true; eye = true; dof = true; water_ref = true; bounce = true; ao = true
 		xfog = true; xfog_density = 1.0; xfog_q = 2
 		if ok:
@@ -373,7 +396,20 @@ func _load_pc(c: ConfigFile, ok: bool) -> void:
 	pc_scale = clampi(c.get_value("g", "pc_scale", pc_scale), 0, PC_SCALE.size() - 1)
 	pc_aa = clampi(c.get_value("g", "pc_aa", pc_aa), 0, 4)
 	vsync = clampi(c.get_value("g", "vsync", vsync), 0, 2)
-	windowed = bool(c.get_value("g", "windowed", windowed))
+	disp = clampi(c.get_value("g", "disp", disp), 0, 2)
+	win_size = clampi(c.get_value("g", "win", win_size), 0, WIN_SIZES.size() - 1)
+	dynres = bool(c.get_value("g", "dynres", dynres))
+	gi = bool(c.get_value("g", "gi", gi))
+	shadow_m = clampf(float(c.get_value("g", "shadow_m", shadow_m)), 40.0, 250.0)
+	vfog = bool(c.get_value("g", "vfog", vfog))
+	vol_light = clampi(c.get_value("g", "vol_light", vol_light), 0, 2)
+	tex_q = clampi(c.get_value("g", "tex_q", tex_q), 0, 2)
+	aniso = clampi(c.get_value("g", "aniso", aniso), 0, 4)
+	mblur = clampi(c.get_value("g", "mblur", mblur), 0, 2)
+	dof_play = clampi(c.get_value("g", "dof_play", dof_play), 0, 2)
+	view_m = clampf(float(c.get_value("g", "view_m", view_m)), 80.0, 400.0)
+	char_det = clampi(c.get_value("g", "char_det", char_det), 0, 2)
+	parts = clampi(c.get_value("g", "parts", parts), 0, 3)
 	xfog = bool(c.get_value("g", "xfog", xfog))
 	xfog_density = clampf(float(c.get_value("g", "xfog_d", xfog_density)), 0.4, 2.0)
 	xfog_q = clampi(c.get_value("g", "xfog_q", xfog_q), 0, 3)
@@ -407,7 +443,9 @@ func _save() -> void:
 	if pc:
 		c.set_value("g", "pc_tier", PC_TIER)
 		c.set_value("g", "pc_fps", pc_fps); c.set_value("g", "pc_scale", pc_scale); c.set_value("g", "pc_aa", pc_aa)
-		c.set_value("g", "vsync", vsync); c.set_value("g", "windowed", windowed)
+		c.set_value("g", "vsync", vsync); c.set_value("g", "disp", disp); c.set_value("g", "win", win_size); c.set_value("g", "dynres", dynres)
+		for k in ["gi", "shadow_m", "vfog", "vol_light", "tex_q", "aniso", "mblur", "dof_play", "view_m", "char_det", "parts"]:
+			c.set_value("g", k, get(k))
 		c.set_value("g", "xfog", xfog); c.set_value("g", "xfog_d", xfog_density); c.set_value("g", "xfog_q", xfog_q)
 	c.save(PATH)
 
@@ -431,7 +469,10 @@ func _process(dt: float) -> void:
 	_t = 0.0; _frames = 0
 	last_avg_ms = avg * 1000.0
 	_hud.text = _perf_text(avg)
-	if menu_open or pc: return # the PC keeps what the player picked: no settings taken away
+	if menu_open: return
+	if pc: # the PC keeps what the player picked: only «Dynamic resolution» moves, and only the render size
+		if dynres: _dynres(avg)
+		return
 	var target := 1.0 / float(target_fps())
 	if avg > target * 1.18: _bad += 1; _good = 0
 	elif avg < target * 1.06: _good += 1; _bad = 0
@@ -454,6 +495,16 @@ func _perf_text(avg: float) -> String:
 		roundi(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0),
 		roundi(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0),
 		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0]
+
+## «Dynamic resolution» (the PC): the render size steps down 5% when frames run long and back up
+## when there is room, never below 60% of the chosen size; nothing else changes.
+func _dynres(avg: float) -> void:
+	var tf := target_fps()
+	var target := 1.0 / float(mini(tf, 240) if tf < 1000 else 144)
+	var was := dyn_scale
+	if avg > target * 1.1: dyn_scale = maxf(dyn_scale - 0.05, 0.6)
+	elif avg < target * 0.8: dyn_scale = minf(dyn_scale + 0.05, 1.0)
+	if not is_equal_approx(was, dyn_scale): apply()
 
 func _step_down() -> void:
 	# a smooth 60 with everything on beats a stuttering 120: the frame rate gives way first, then the
@@ -772,11 +823,49 @@ func _pc_rows(v: Control) -> void:
 	_row(v, "pc_scale", "Render resolution", ["67%", "77%", "85%", "100%", "125% (supersampling)", "150% (supersampling)"])
 	_row(v, "pc_fps", "Frame rate limit", ["Monitor's refresh rate", "60", "120", "144", "165", "240", "Unlimited"])
 	_row(v, "vsync", "VSync", ["Off", "On", "Adaptive"])
-	_row(v, "windowed", "Display", ["Fullscreen", "Window"])
+	_row(v, "disp", "Display", ["Fullscreen", "Borderless", "Window"])
+	_row(v, "win", "Window size", ["1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440"])
+	_row(v, "dynres", "Dynamic resolution", ["Off", "On"])
+	var gh := Label.new(); gh.text = "Graphics, one by one"; gh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gh.modulate = Color(1, 0.75, 0.7); v.add_child(gh)
+	_row(v, "gi", "Global illumination (Epic effects)", ["Off", "On"])
+	_num_row(v, "_shadow_m", "Shadow distance", 40.0, 250.0, 10.0, "%d m", func() -> float: return shadow_m,
+		func(x: float) -> void: shadow_m = x)
+	_row(v, "vfog", "Volumetric fog", ["Off", "On"])
+	_row(v, "vol_light", "Volumetric lighting (beams)", ["Off", "Normal", "Strong"])
+	_row(v, "tex_q", "Texture quality", ["Low", "Medium", "High"])
+	_row(v, "aniso", "Anisotropic filtering", ["Off", "2x", "4x", "8x", "16x"])
+	_row(v, "mblur", "Motion blur", ["Off", "Low", "High"])
+	_row(v, "dof_play", "Depth of field in play", ["Off", "Low", "High"])
+	_num_row(v, "_view_m", "View distance", 80.0, 400.0, 10.0, "%d m", func() -> float: return view_m,
+		func(x: float) -> void: view_m = x)
+	_row(v, "char_det", "Character detail", ["Standard", "High (you)", "Full (everyone)"])
+	_row(v, "parts", "Particle quality", ["Low", "Medium", "High", "Epic"])
 	_row(v, "xfog", "Extreme Fog Mode (not on the Moon)", ["Off", "On"])
 	_num_row(v, "_xfog_d", "Fog density", 40.0, 200.0, 10.0, "%d%%", func() -> float: return xfog_density * 100.0,
 		func(x: float) -> void: xfog_density = x / 100.0)
 	_row(v, "xfog_q", "Fog quality", ["Low", "Medium", "High", "Ultra"])
+
+## The PC's presets set every one of the settings below them (each can still be changed on its own).
+## Low 3, Medium 0, High 1, Ultra 2, Epic 4.
+func _pc_preset(i: int) -> void:
+	var t: Dictionary = {
+		3: {"shadows": 0, "effects": 0, "pc_aa": 1, "pc_scale": 2, "gi": false, "vfog": false, "vol_light": 1, "shadow_m": 50.0, "tex_q": 1, "aniso": 2, "view_m": 120.0, "char_det": 0, "parts": 0, "xfog_q": 0, "ao": false, "bounce": false, "water_ref": false},
+		0: {"shadows": 1, "effects": 1, "pc_aa": 2, "pc_scale": 3, "gi": false, "vfog": true, "vol_light": 1, "shadow_m": 80.0, "tex_q": 2, "aniso": 3, "view_m": 180.0, "char_det": 1, "parts": 1, "xfog_q": 1, "ao": true, "bounce": false, "water_ref": true},
+		1: {"shadows": 2, "effects": 2, "pc_aa": 4, "pc_scale": 3, "gi": false, "vfog": true, "vol_light": 1, "shadow_m": 120.0, "tex_q": 2, "aniso": 4, "view_m": 250.0, "char_det": 2, "parts": 2, "xfog_q": 2, "ao": true, "bounce": false, "water_ref": true},
+		2: {"shadows": 2, "effects": 2, "pc_aa": 4, "pc_scale": 3, "gi": false, "vfog": true, "vol_light": 2, "shadow_m": 160.0, "tex_q": 2, "aniso": 4, "view_m": 320.0, "char_det": 2, "parts": 2, "xfog_q": 2, "ao": true, "bounce": true, "water_ref": true},
+		4: {"shadows": 3, "effects": 3, "pc_aa": 4, "pc_scale": 3, "gi": true, "vfog": true, "vol_light": 2, "shadow_m": 200.0, "tex_q": 2, "aniso": 4, "view_m": 400.0, "char_det": 2, "parts": 3, "xfog_q": 3, "ao": true, "bounce": true, "water_ref": true},
+	}.get(i, {})
+	for k in t: set(k, t[k])
+	preset = i
+
+## Volumetric lighting on the PC: how strongly the lamps, torches and headlights light the fog.
+func vol_k() -> float:
+	return [0.0, 1.0, 1.8][vol_light] if pc else 1.0
+
+## Particle counts on the PC (dust, leaves, rain, sparks): Low .. Epic.
+func particles_k() -> float:
+	return [0.5, 1.0, 1.4, 2.0][parts] if pc else 1.0
 
 ## What every key and controller button does, at the bottom of the settings.
 func _keys_help(v: Control) -> void:
@@ -800,7 +889,10 @@ func _refresh() -> void:
 	_opts["perf"].select(1 if perf_hud else 0); _opts["effects"].select(effects)
 	if pc:
 		_opts["pc_aa"].select(pc_aa); _opts["pc_scale"].select(pc_scale); _opts["pc_fps"].select(pc_fps)
-		_opts["vsync"].select(vsync); _opts["windowed"].select(1 if windowed else 0)
+		_opts["vsync"].select(vsync); _opts["disp"].select(disp); _opts["win"].select(win_size); _opts["dynres"].select(1 if dynres else 0)
+		_opts["gi"].select(1 if gi else 0); _opts["vfog"].select(1 if vfog else 0); _opts["vol_light"].select(vol_light)
+		_opts["tex_q"].select(tex_q); _opts["aniso"].select(aniso); _opts["mblur"].select(mblur); _opts["dof_play"].select(dof_play)
+		_opts["char_det"].select(char_det); _opts["parts"].select(parts)
 		_opts["xfog"].select(1 if xfog else 0); _opts["xfog_q"].select(xfog_q)
 	else:
 		_opts["fps"].select(fps_idx); _opts["aa"].select(aa); _opts["scale"].select(scale_idx)
@@ -817,10 +909,7 @@ func _on_select(i: int, key: String) -> void:
 			preset = i
 			var p: Array = PRESETS[i]
 			shadows = p[0]; aa = p[1]; scale_idx = p[2]; effects = p[3]
-			if pc: # the PC's presets: Epic and Ultra at full size with FSR 2, lower ones a little smaller
-				if i != 4: shadows = mini(shadows, 2); effects = mini(effects, 2)
-				pc_aa = 4 if i in [4, 2] else 2
-				pc_scale = 3 if i in [4, 2, 1] else 2
+			if pc: _pc_preset(i)
 		"shadows": shadows = i
 		"aa": aa = i
 		"scale": scale_idx = i
@@ -831,7 +920,18 @@ func _on_select(i: int, key: String) -> void:
 		"pc_scale": pc_scale = i
 		"pc_fps": pc_fps = i
 		"vsync": vsync = i
-		"windowed": windowed = i == 1
+		"disp": disp = i
+		"win": win_size = i
+		"dynres": dynres = i == 1
+		"gi": gi = i == 1
+		"vfog": vfog = i == 1
+		"vol_light": vol_light = i
+		"tex_q": tex_q = i
+		"aniso": aniso = i
+		"mblur": mblur = i
+		"dof_play": dof_play = i
+		"char_det": char_det = i
+		"parts": parts = i
 		"xfog": xfog = i == 1
 		"xfog_q": xfog_q = i
 		"sharp": sharp_sh = i == 1

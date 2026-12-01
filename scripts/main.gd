@@ -379,7 +379,10 @@ func _build_player(char_name: String, at: Vector3) -> void:
 	cam.far = 400.0
 	arm.add_child(cam)
 	main_cam = cam
+	if Gfx.pc: cam.far = maxf(400.0, Gfx.view_dist() + 50.0)
 	NFLook.eye_dof(cam) # «Eye adaptation» (and the depth of field the kiss turns on)
+	_motion_blur()
+	Gfx.changed.connect(_motion_blur)
 	var lamp := OmniLight3D.new()
 	lamp.light_color = Color(1.0, 0.93, 0.82)
 	cam_pivot.add_child(lamp)
@@ -418,13 +421,14 @@ func _make_flashlight() -> SpotLight3D:
 ## seven close-up models were 700k skinned triangles drawn again in every shadow cascade, and the
 ## round lagged on the 18 Pro Max too.
 func hd_chars() -> bool:
+	if Gfx.pc: return Gfx.char_det >= 1 # «Character detail»: High (my own full model) or Full
 	return Gfx.strong and Gfx.effects >= 2 and Gfx.shadows >= 2
 
 func _add_remote(p: Dictionary) -> void:
 	var node := Node3D.new()
 	var r := CharacterRig.new()
 	node.add_child(r)
-	r.setup(str(p.char), CharacterRig.ANIMS, Gfx.pc and hd_chars() and not _suited(str(p.get("role", ""))), Gfx.pc, _suited(str(p.get("role", "")))) # the round model: only my own character gets the close-up one
+	r.setup(str(p.char), CharacterRig.ANIMS, Gfx.pc and Gfx.char_det >= 2 and not _suited(str(p.get("role", ""))), Gfx.pc, _suited(str(p.get("role", "")))) # the round model: only my own character gets the close-up one
 	if NFScythe.uses(str(p.char)): # the Thorned Scythe in her right hand
 		var sc := NFScythe.new()
 		node.add_child(sc)
@@ -3474,6 +3478,45 @@ func _pc_action(a: String, on: bool) -> void:
 			else: id = first.call(["sys%d" % k])
 	if id != "": _press(id, t)
 
+## «Motion blur» (the PC, shaders/motion_blur.gdshader): a quad over the screen on the round camera,
+## fed last frame's view-projection just before every frame is drawn.
+var mblur_quad: MeshInstance3D
+var _prev_vp := Projection.IDENTITY
+func _motion_blur() -> void:
+	var want: bool = Gfx.pc and Gfx.mblur > 0 and Gfx.engine_hd() and main_cam != null
+	if not want:
+		if mblur_quad:
+			mblur_quad.visible = false
+			mblur_quad.set_meta("on", false)
+		return
+	if mblur_quad == null:
+		mblur_quad = MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(2, 2)
+		mblur_quad.mesh = q
+		mblur_quad.extra_cull_margin = 16384.0
+		mblur_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/motion_blur.gdshader")
+		mat.render_priority = 100
+		mblur_quad.material_override = mat
+		main_cam.add_child(mblur_quad)
+		mblur_quad.position = Vector3(0, 0, -0.5)
+		RenderingServer.frame_pre_draw.connect(_mblur_feed)
+	mblur_quad.set_meta("on", true)
+	mblur_quad.visible = true
+	(mblur_quad.material_override as ShaderMaterial).set_shader_parameter("strength", [0.0, 0.35, 0.7][Gfx.mblur])
+	(mblur_quad.material_override as ShaderMaterial).set_shader_parameter("samples", [1, 6, 10][Gfx.mblur])
+
+func _mblur_feed() -> void:
+	if mblur_quad == null or not is_instance_valid(mblur_quad) or not bool(mblur_quad.get_meta("on", false)): return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null: return
+	var now := cam.get_camera_projection() * Projection(cam.global_transform.affine_inverse())
+	(mblur_quad.material_override as ShaderMaterial).set_shader_parameter("prev_vp", _prev_vp)
+	_prev_vp = now
+	mblur_quad.visible = cam == main_cam # only on the round's own camera
+
 ## The right stick turns the camera (the mouse is read in _input). Slower through a scope.
 func _pad_look(dt: float) -> void:
 	var l := Pad.look()
@@ -4450,6 +4493,7 @@ func _car_pass(dt: float) -> void:
 
 ## Leaving the round in the middle of a slow-motion moment must not leave the whole game slowed.
 func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_mblur_feed): RenderingServer.frame_pre_draw.disconnect(_mblur_feed)
 	Engine.time_scale = 1.0
 
 # ---------------- the final shot ----------------
@@ -4964,6 +5008,7 @@ func _move(delta: float) -> void:
 		rig.rotation.y = lerp_angle(rig.rotation.y, atan2(flat.x, flat.y), 12.0 * delta)
 	if driving or esc_i >= 0: rig.rotation.x = 0.0; rig.rotation.z = 0.0
 	else: _lean_rig(rig, delta, Vector2(body.velocity.x, body.velocity.z).length(), str(rig.current))
+	if Gfx.pc: rig.set_meta("fear", danger) # the face's brows and blinks (scripts/face_mod.gd)
 	# killer hit check during the swing
 	if my_role == "killer" and attack_t > 0.45 and attack_t < 0.95 and not hit_sent:
 		var fwd := Basis(Vector3.UP, rig.rotation.y) * Vector3(0, 0, 1)

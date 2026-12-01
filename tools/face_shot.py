@@ -21,6 +21,7 @@ import pose_sheet as ps  # noqa: E402
 
 PX = 640        # image size
 HEAD = 0.34     # metres of the top of the body shown
+LAST = {}       # the last render's framing (tools/face_grid.py reads it to turn pixels into metres)
 
 
 def _tex(j, blob, path, prim):
@@ -110,6 +111,7 @@ def render(path, yaw=0.0):
         # centre x on the head
         hx = np.median(Q[np.unique(Fh), 0])
         scale = PX / HEAD
+        LAST.update({"hx": hx, "top": top, "c": c, "s": s, "scale": scale, "yaw": yaw})
         X = (allq[:, 0] - hx) * scale + PX / 2
         Y = (top - allq[:, 1]) * scale
         Z = allq[:, 2]

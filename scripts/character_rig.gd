@@ -1,6 +1,7 @@
 class_name CharacterRig
 extends Node3D
 ## Loads a rigged character GLB and attaches Mixamo animations (separate GLBs) to it.
+const FACE_MOD := preload("res://scripts/face_mod.gd")
 
 ## The clips a player's rig asks for. Anything missing from assets/anims is simply skipped, so
 ## the list can name clips the owner has not supplied yet: drop sprint.glb / hit.glb / fall.glb /
@@ -106,6 +107,11 @@ func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := tr
 	skeleton = model.find_children("*", "Skeleton3D", true, false)[0]
 	if suit: _wear_head(own)
 	flier = char_name == "killer4"
+	# the face (PC only): blinks, eyes, brows, jaw on the face bones (tools/add_face.py)
+	if Gfx.pc and skeleton.find_bone("NF_LidL") >= 0 and not suit:
+		var fm := FACE_MOD.new()
+		fm.rig = self
+		skeleton.add_child(fm)
 	if char_name == "killer2": # «الوحش»: hunched over whatever clip plays (the first modifier, before the IK)
 		hunch = NFHunch.new()
 		skeleton.add_child(hunch)
@@ -257,7 +263,7 @@ func _head_mesh(mi: MeshInstance3D) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	for si in mesh.get_surface_count():
 		var arr := mesh.surface_get_arrays(si)
-		var keep := _tris_of(arr, bi, true, 1)
+		var keep := _tris_of(arr, bi, true, 1, _face_binds(mi, skin))
 		if keep.is_empty(): continue
 		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
@@ -291,7 +297,7 @@ func _cut_bone(mi: MeshInstance3D, bone: String, keep: bool) -> void:
 	var out := ArrayMesh.new()
 	for si in mesh.get_surface_count():
 		var arr := mesh.surface_get_arrays(si)
-		arr[Mesh.ARRAY_INDEX] = _tris_of(arr, bi, keep, 2 if keep else 1)
+		arr[Mesh.ARRAY_INDEX] = _tris_of(arr, bi, keep, 2 if keep else 1, _face_binds(mi, skin) if bone == "mixamorig_Head" else PackedInt32Array())
 		if (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).is_empty(): continue
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, mesh.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
 		out.surface_set_material(out.get_surface_count() - 1, mi.get_active_material(si))
@@ -313,9 +319,18 @@ static func _bind_of(mi: MeshInstance3D, skin: Skin, bone: String) -> int:
 		if nm.replace(":", "_") == bone: return b
 	return -1
 
+## The face bones (tools/add_face.py: NF_Eye / Lid / Brow / Jaw, children of the head): the head's
+## triangles include theirs.
+static func _face_binds(mi: MeshInstance3D, skin: Skin) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for nm in ["NF_EyeL", "NF_EyeR", "NF_LidL", "NF_LidR", "NF_BrowL", "NF_BrowR", "NF_Jaw"]:
+		var b := _bind_of(mi, skin, nm)
+		if b >= 0: out.append(b)
+	return out
+
 ## The triangles with at least `need` corners carrying more than half their weight on bind `bi`
-## (want = true), or the rest (want = false).
-static func _tris_of(arr: Array, bi: int, want: bool, need := 2) -> PackedInt32Array:
+## (and `also`) (want = true), or the rest (want = false).
+static func _tris_of(arr: Array, bi: int, want: bool, need := 2, also := PackedInt32Array()) -> PackedInt32Array:
 	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 	var bones = arr[Mesh.ARRAY_BONES]
 	var wts = arr[Mesh.ARRAY_WEIGHTS]
@@ -327,7 +342,8 @@ static func _tris_of(arr: Array, bi: int, want: bool, need := 2) -> PackedInt32A
 	for v in n:
 		var w := 0.0
 		for k in per:
-			if int(bones[v * per + k]) == bi: w += float(wts[v * per + k])
+			var bk := int(bones[v * per + k])
+			if bk == bi or (not also.is_empty() and also.has(bk)): w += float(wts[v * per + k])
 		on[v] = 1 if w > 0.5 else 0
 	var out := PackedInt32Array()
 	for t in range(0, idx.size(), 3):
