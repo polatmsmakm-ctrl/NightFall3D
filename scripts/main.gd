@@ -163,6 +163,8 @@ var was_powered := false
 var doom_music: AudioStreamPlayer
 var main_cam: Camera3D
 var impact_t := -1.0 # seconds since the moon hit (-1: it has not)
+var _idle_yaw := 0.0 # the PC's turn on the spot (_move)
+var _turn_t := 0.0
 var danger := 0.0 # survivors: how close the killer is (0..1)
 var noise := 0.0 # killer: loudest nearby survivor (0..1)
 var noise_dir := 0.0
@@ -358,6 +360,7 @@ func _build_player(char_name: String, at: Vector3) -> void:
 	body.add_child(rig)
 	var suited := _suited(my_role)
 	rig.setup(char_name, CharacterRig.ANIMS, hd_chars() and not suited, Gfx.pc, suited) # the 100k close-up model on strong devices, no skin pass; the Moon: the suit
+	if rig.foot: rig.foot.exclude = [body.get_rid()]
 	body.position = at
 	body.floor_snap_length = 0.5
 	body.floor_max_angle = deg_to_rad(50.0)
@@ -5005,10 +5008,16 @@ func _move(delta: float) -> void:
 			var cf := -cam.global_basis.z
 			rig.rotation.y = lerp_angle(rig.rotation.y, atan2(cf.x, cf.z), 14.0 * delta)
 	elif my_role != "killer" and v > 0.25:
-		rig.rotation.y = lerp_angle(rig.rotation.y, atan2(flat.x, flat.y), 12.0 * delta)
+		# the PC turns wider at speed (a sprinter cannot spin on the spot), sharp when walking
+		var tr := 12.0 if not Gfx.pc else lerpf(13.0, 6.5, clampf((v - 2.0) / 3.5, 0.0, 1.0))
+		rig.rotation.y = lerp_angle(rig.rotation.y, atan2(flat.x, flat.y), tr * delta)
 	if driving or esc_i >= 0: rig.rotation.x = 0.0; rig.rotation.z = 0.0
 	else: _lean_rig(rig, delta, Vector2(body.velocity.x, body.velocity.z).length(), str(rig.current))
-	if Gfx.pc: rig.set_meta("fear", danger) # the face's brows and blinks (scripts/face_mod.gd)
+	if Gfx.pc:
+		rig.set_meta("fear", danger) # the face's brows and blinks (scripts/face_mod.gd)
+		var turning := absf(angle_difference(_idle_yaw, rig.rotation.y)) > 1.1 * delta and v < 0.25
+		_turn_t = minf(_turn_t + delta, 0.4) if turning else maxf(_turn_t - delta * 1.5, 0.0)
+		_idle_yaw = rig.rotation.y
 	# killer hit check during the swing
 	if my_role == "killer" and attack_t > 0.45 and attack_t < 0.95 and not hit_sent:
 		var fwd := Basis(Vector3.UP, rig.rotation.y) * Vector3(0, 0, 1)
@@ -5065,6 +5074,8 @@ func _move(delta: float) -> void:
 			rig.play("run", snappedf(clampf(v / NATURAL.run, 0.7, 1.7 * _fast()), 0.05))
 		elif my_state == "hurt": rig.play("injured", clampf(v / NATURAL.injured, 0.6, 1.6))
 		else: rig.play("walk", clampf(v / NATURAL.walk, 0.6, 1.7))
+	elif Gfx.pc and _turn_t > 0.08 and my_state in ["ok", "hurt"]:
+		rig.play("walk", 0.55) # turning on the spot: small steps round, not a statue spinning
 	else:
 		rig.play("idle")
 	if _on_moon() and air_t > 0.12 and my_state in ["ok", "hurt"] and hold.is_empty() and attack_t <= 0.0: # a slow hop: the stride slows right down in the air

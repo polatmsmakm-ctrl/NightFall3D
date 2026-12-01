@@ -2,6 +2,7 @@ class_name CharacterRig
 extends Node3D
 ## Loads a rigged character GLB and attaches Mixamo animations (separate GLBs) to it.
 const FACE_MOD := preload("res://scripts/face_mod.gd")
+const FOOT_IK := preload("res://scripts/foot_ik.gd")
 
 ## The clips a player's rig asks for. Anything missing from assets/anims is simply skipped, so
 ## the list can name clips the owner has not supplied yet: drop sprint.glb / hit.glb / fall.glb /
@@ -26,6 +27,7 @@ var skeleton: Skeleton3D
 var hunch: NFHunch # «الوحش» only
 var player := AnimationPlayer.new()
 var current := ""
+var foot: Node = null # the PC's foot IK (scripts/foot_ik.gd)
 var failed := ""   # the model file that would not load ("" when it did)
 const Crumbs := preload("res://scripts/crumbs.gd")
 
@@ -116,6 +118,10 @@ func setup(char_name: String, anims: Array = ANIMS, close_up := false, sss := tr
 		hunch = NFHunch.new()
 		skeleton.add_child(hunch)
 		skeleton.move_child(hunch, 0)
+	if Gfx.pc: # feet on the ground they stand on (slopes, kerbs, steps)
+		foot = FOOT_IK.new()
+		foot.rig = self
+		skeleton.add_child(foot)
 	player.name = "Anim"
 	model.add_child(player)
 	player.root_node = player.get_path_to(model)
@@ -776,4 +782,4 @@ func play(anim: String, speed := 1.0) -> void:
 	current = anim
 	if hunch: hunch.want = 0.0 if anim in ["drive", "slump", "hang", "carried", "draped", "impaled", "impaled_kick", "dying", "crawl", "hide"] else 1.0
 	player.speed_scale = speed
-	player.play(anim, 0.2)
+	player.play(anim, 0.3 if Gfx.pc else 0.2) # the PC blends a little longer: no snap between clips

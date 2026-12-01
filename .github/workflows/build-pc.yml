@@ -59,7 +59,7 @@ jobs:
           set -e
           cd build/pc
           B="NightFall-PC-${{ github.run_number }}"
-          mv NightFall.exe "NightFall.exe"
+          ls -la
           SIZE=$(stat -c%s NightFall.pck)
           echo "pck is $SIZE bytes"
           FILES="NightFall.exe"

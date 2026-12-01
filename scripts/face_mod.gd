@@ -74,6 +74,7 @@ func _process_modification() -> void:
 			if _double: _double = false; _next_blink = 0.09
 			else: _next_blink = randf_range(2.0, 6.0) * (0.5 if fear > 0.5 or pain else 1.0)
 	var shut := _blink
+	if has_meta("pin_shut"): shut = float(get_meta("pin_shut")) # (the screenshots hold a blink)
 	if dead: shut = 1.0
 	elif pain: shut = maxf(shut, 0.35 + 0.15 * sin(_t * 1.7)) # screwed up against the pain
 	elif effort > 0.5: shut = maxf(shut, 0.15)
